@@ -104,7 +104,7 @@ source = 0.05
 | `config-defaults` | 输出默认搜索和排序配置 JSON。 |
 | `config-template` | 输出可修改的 TOML 配置样板。 |
 | `metadata <pdf>` | 从 PDF 提取元数据和查询候选。 |
-| `search <pdf>` | 搜索并排序候选；TTY 中进入交互选择器，非 TTY 输出 JSON。 |
+| `search <pdf>` | 搜索并排序候选。成功后，TTY 中有多个候选时进入选择器，其他情况输出 JSON。 |
 | `select <pdf>` | 搜索后交互选择，或用 `--select-index` 输出指定候选。 |
 | `search-title [titles...]` | 从标题字符串或 stdin 搜索候选。 |
 | `update <bibtex>` | 刷新现有 `.bib` 文件条目并保留 citation key。 |
@@ -116,10 +116,11 @@ j / Down     向下移动
 k / Up       向上移动
 g            跳到第一项
 G            跳到最后一项
-/            进入过滤模式
+/            编辑过滤词（可直接输入 j、k、q 和 /）
+Ctrl-O       切换简短或展开的 BibTeX 预览
 Enter        确认过滤或选择当前候选
-Esc          退出过滤或取消选择
-q            取消选择
+Esc          编辑时清空过滤词并返回列表，浏览时取消选择
+q            浏览时取消选择
 Ctrl-C       取消选择
 ```
 
@@ -261,7 +262,7 @@ Full reference: [Configuration](docs/CONFIGURATION.md) and [中文配置文档](
 | `config-defaults` | Print default search and ranking preferences as JSON. |
 | `config-template` | Print a TOML configuration template. |
 | `metadata <pdf>` | Extract PDF metadata and generated search queries. |
-| `search <pdf>` | Search and rank candidates; opens the selector in a TTY, prints JSON outside a TTY. |
+| `search <pdf>` | Search and rank candidates. On success, open the selector for multiple candidates in a TTY or print JSON otherwise. |
 | `select <pdf>` | Search and choose interactively, or print one candidate with `--select-index`. |
 | `search-title [titles...]` | Search from title strings or stdin. |
 | `update <bibtex>` | Refresh existing `.bib` entries while preserving citation keys. |
@@ -273,10 +274,11 @@ j / Down     Move down
 k / Up       Move up
 g            Jump to first item
 G            Jump to last item
-/            Enter filter mode
+/            Edit the filter (j, k, q and / are literal text here)
+Ctrl-O       Toggle compact or expanded BibTeX preview
 Enter        Confirm filter or choose current candidate
-Esc          Exit filter or cancel selection
-q            Cancel selection
+Esc          Clear the filter while editing, cancel while browsing
+q            Cancel while browsing
 Ctrl-C       Cancel selection
 ```
 

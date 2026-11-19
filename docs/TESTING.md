@@ -25,7 +25,7 @@ pnpm build
 | Config parsing and validation | `tests/config.test.ts` |
 | PDF metadata and query generation | `tests/metadata.test.ts` |
 | Multi-source search, normalization, and error exposure | `tests/search.test.ts` |
-| Interactive selector state machine | `tests/selection.test.ts` |
+| Filter and navigation, terminal sizing, redraws under backpressure, and TTY cleanup | `tests/selection.test.ts` |
 | CLI options and command behavior | `tests/cli.test.ts` |
 | BibTeX fetching, generation, and normalization | `tests/bibtex.test.ts` |
 | Existing `.bib` parsing and update behavior | `tests/bibtex-file.test.ts` |

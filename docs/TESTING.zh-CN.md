@@ -25,7 +25,7 @@ pnpm build
 | 配置解析和校验 | `tests/config.test.ts` |
 | PDF 元数据和查询生成 | `tests/metadata.test.ts` |
 | 多源搜索、归一化和错误暴露 | `tests/search.test.ts` |
-| 交互选择状态机 | `tests/selection.test.ts` |
+| 按键与过滤、终端尺寸、慢速输出下的重绘和 TTY 会话清理 | `tests/selection.test.ts` |
 | CLI 参数和命令行为 | `tests/cli.test.ts` |
 | BibTeX 获取、生成和规范化 | `tests/bibtex.test.ts` |
 | 现有 `.bib` 文件解析和更新 | `tests/bibtex-file.test.ts` |

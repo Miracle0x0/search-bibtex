@@ -47,7 +47,9 @@ stdout BibTeX / JSON, stderr progress and source errors
 | `ranking.ts` | 计算标题、作者、年份、标识符和来源优先级分数。 |
 | `bibtex.ts` | 抓取 DBLP/DOI BibTeX，或根据记录生成 BibTeX。 |
 | `bibtex-file.ts` | 解析现有 `.bib` 文件、提取标题、模糊搜索并保留 citation key 重写条目。 |
-| `selection.ts` | 提供可测试的选择器状态机和真实 TTY 交互。 |
+| `selection.ts` | 管理 TTY 会话、调度重绘并在退出时恢复终端状态。 |
+| `selection-state.ts` / `selection-view.ts` | 处理按键、过滤和导航状态，按终端尺寸绘制候选列表及预览。 |
+| `clipboard.ts` | 调用本地剪贴板命令复制已确认的 BibTeX。 |
 | `cli.ts` | 用 Commander 暴露命令、参数解析、进度输出和输出格式。 |
 | `index.ts` | 导出公共库 API，供脚本和未来集成使用。 |
 
@@ -85,7 +87,7 @@ semantic-scholar
 
 ## CLI 边界
 
-进度信息和交互 UI 写入 stderr，机器可读 JSON 或 BibTeX 写入 stdout。`search` 在 TTY 中会进入选择器，非 TTY 输出完整 `SearchResponse` JSON。`select` 用于显式选择；没有 `--select-index` 时走交互选择，有 `--select-index` 时输出 `bibtex` 或 `json`。
+进度信息和交互 UI 写入 stderr，机器可读 JSON 或 BibTeX 写入 stdout。`search` 和单标题 `search-title` 搜索成功后，在 TTY 中有多个候选时进入选择器，其他情况输出完整的 `SearchResponse` JSON。`select` 默认交互选择，指定 `--select-index` 时输出 `bibtex` 或 `json`。
 
 `update` 读取现有 `.bib` 文件并保留 citation key。TTY 环境中逐条确认；非 TTY 环境中使用排序第一的候选。无匹配条目保留原内容。
 

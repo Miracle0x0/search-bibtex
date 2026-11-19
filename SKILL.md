@@ -81,13 +81,13 @@ Use `--weights` when ranking behavior should change:
 
 The interactive selector supports:
 
-- `j` / `k` or arrow keys to move.
-- `g` / `G` to jump to first or last visible candidate.
-- `/` to filter candidates.
-- `Enter` to select.
-- `q`, `Esc`, or `Ctrl-C` to cancel.
+- Arrow keys to move in either mode, or `j` / `k` while browsing.
+- `g` / `G` while browsing to jump to the first or last matching candidate.
+- `/` to edit the filter. `Enter` applies it and `Esc` clears it.
+- `Ctrl-O` to toggle the BibTeX preview.
+- `Enter` while browsing to select, `q` or `Esc` while browsing to cancel, or `Ctrl-C` to cancel in either mode.
 
-Render UI goes to stderr and selected BibTeX or JSON goes to stdout. When the user presses `Enter`, the screen shows formatted BibTeX and the tool attempts to copy it to the clipboard if a local clipboard command is available.
+The selector displays the confirmed BibTeX on stderr and attempts to copy it to the local clipboard. Indexed selection writes the chosen output format to stdout. Interactive multi-title searches write the collected entries to stdout after the final confirmation.
 
 ## Failure Handling
 

@@ -47,7 +47,9 @@ stdout BibTeX / JSON, stderr progress and source errors
 | `ranking.ts` | Title, author, year, identifier, and source-priority scoring. |
 | `bibtex.ts` | DBLP/DOI BibTeX fetching or generated BibTeX from records. |
 | `bibtex-file.ts` | Existing `.bib` parsing, title extraction, fuzzy search, and citation-key-preserving rewrites. |
-| `selection.ts` | Testable selector state machine and real TTY interaction. |
+| `selection.ts` | Owns the TTY session, schedules redraws and restores terminal state on exit. |
+| `selection-state.ts` / `selection-view.ts` | Map keypresses to filter and navigation state and render the visible candidates and preview within the terminal dimensions. |
+| `clipboard.ts` | Copies the confirmed BibTeX through a local clipboard command. |
 | `cli.ts` | Commander commands, option parsing, progress output, and output formatting. |
 | `index.ts` | Public library exports for scripts and future integrations. |
 
@@ -85,7 +87,7 @@ The ranking entry point is `rankBibliographicCandidates(metadata, candidates, pr
 
 ## CLI Boundary
 
-Progress and interactive UI output go to stderr. Machine-readable JSON or BibTeX goes to stdout. `search` opens the selector in a TTY and prints a full `SearchResponse` JSON outside a TTY. `select` is the explicit selection command; without `--select-index` it uses interactive selection, and with `--select-index` it prints `bibtex` or `json`.
+Progress and interactive UI output go to stderr. Machine-readable JSON or BibTeX goes to stdout. On success, `search` and single-title `search-title` print the full `SearchResponse` as JSON unless they open the selector for multiple candidates in a TTY. `select` uses interactive selection by default and prints `bibtex` or `json` with `--select-index`.
 
 `update` reads existing `.bib` files and preserves citation keys. In a TTY it confirms each entry. Outside a TTY it uses the top-ranked candidate. Unmatched entries keep their original content.
 
