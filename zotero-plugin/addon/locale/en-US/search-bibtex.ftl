@@ -5,6 +5,7 @@ search-bibtex-found = Candidates found: { $count }
 search-bibtex-empty = No matching candidates.
 search-bibtex-failed = Search failed.
 search-bibtex-candidates = Ranked candidates
+search-bibtex-preview = BibTeX — { $position }/{ $count } · { $source }
 search-bibtex-copy = Copy BibTeX
 search-bibtex-copied = BibTeX copied.
 search-bibtex-close = Close

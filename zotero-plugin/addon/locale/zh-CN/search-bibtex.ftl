@@ -5,6 +5,7 @@ search-bibtex-found = 找到 { $count } 个候选条目
 search-bibtex-empty = 没有匹配的候选条目
 search-bibtex-failed = 检索失败
 search-bibtex-candidates = 按匹配度排序的候选条目
+search-bibtex-preview = BibTeX — 第 { $position }/{ $count } 项 · { $source }
 search-bibtex-copy = 复制 BibTeX
 search-bibtex-copied = 已复制 BibTeX
 search-bibtex-close = 关闭

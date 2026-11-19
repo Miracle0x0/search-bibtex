@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "zotero-plugin-scaffold/test";
 
-function clickAtCenter(win, element) {
+function center(element) {
   const rect = element.getBoundingClientRect();
-  const x = rect.left + rect.width / 2;
-  const y = rect.top + rect.height / 2;
+  return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+}
+
+function clickAtCenter(win, element) {
+  const [x, y] = center(element);
   win.windowUtils.sendMouseEvent("mousemove", x, y, 0, 0, 0);
   win.windowUtils.sendMouseEvent("mousedown", x, y, 0, 1, 0);
   win.windowUtils.sendMouseEvent("mouseup", x, y, 0, 1, 0);
@@ -31,6 +34,8 @@ describe("Search BibTeX in Zotero", () => {
   const title = "Offline Zotero integration fixture";
   const hosts = new Set();
   let main, item, clipboard, dialog, ready, sourcesUnavailable;
+  let crossrefItems, openalexWorks;
+  const doiEntries = new Map();
   const observe = doc => {
     if (doc.documentURI !== "chrome://search-bibtex/content/selector.xhtml") return;
     dialog = doc.defaultView;
@@ -48,10 +53,13 @@ describe("Search BibTeX in Zotero", () => {
       if (sourcesUnavailable) return new Response("", { status: 503 });
       switch (host) {
         case "export.arxiv.org": return new Response("", { status: 429 });
-        case "api.crossref.org": return Response.json({ message: { items: [
-          { title: [title] }, { title: ["Second candidate"] }
-        ] } });
-        case "api.openalex.org": return Response.json({ results: [] });
+        case "api.crossref.org": return Response.json({ message: { items: crossrefItems } });
+        case "api.openalex.org": return Response.json({ results: openalexWorks });
+        case "doi.org": {
+          const doi = decodeURIComponent(new URL(input).pathname.slice(1));
+          if (!doiEntries.has(doi)) throw Error(`Unexpected DOI: ${doi}`);
+          return new Response(doiEntries.get(doi));
+        }
         case "api.semanticscholar.org": return Response.json({ data: [] });
         case "dblp.org": return Response.json({ result: { hits: {} } });
         default: throw Error(`Unexpected test request to ${host}`);
@@ -75,6 +83,9 @@ describe("Search BibTeX in Zotero", () => {
     await main.ZoteroPane.selectItem(item.id);
     clipboard = Zotero.Utilities.Internal.copyTextToClipboard;
     hosts.clear();
+    doiEntries.clear();
+    crossrefItems = [{ title: [title] }, { title: ["Second candidate"] }];
+    openalexWorks = [];
     sourcesUnavailable = false;
     Services.obs.addObserver(observe, "document-element-inserted");
   });
@@ -138,6 +149,82 @@ describe("Search BibTeX in Zotero", () => {
     } finally {
       await addon.enable();
     }
+  });
+
+  it("keeps the selected entry, preview and clipboard identical across mouse and keyboard changes", async () => {
+    const doiA = "10.1234/zotero-a";
+    const doiB = "10.1234/zotero-b";
+    const entryA = `@article{editionA,\n  title = {${title}},\n  author = {王明},\n  doi = {${doiA}},\n}`;
+    const entryB = `@book{editionB,\n  title = {${title}},\n  year = {2024},\n  doi = {${doiB}},\n}`;
+    crossrefItems = [{ title: [title], DOI: doiA }, { title: [title], DOI: doiB }];
+    openalexWorks = [{ title, doi: doiA }];
+    doiEntries.set(doiA, entryA);
+    doiEntries.set(doiB, entryB);
+    await openSearchMenu();
+    const doc = dialog.document;
+    const list = doc.getElementById("candidates");
+    const preview = doc.getElementById("bibtex");
+    const expected = [entryA, entryB, entryA];
+    expect(list.options.length).toBe(3);
+    expect(list.options[0].text).toBe(list.options[1].text);
+    expect(list.options[2].text).toContain("openalex");
+    async function renderedPreview() {
+      const rect = preview.getBoundingClientRect();
+      const area = new dialog.DOMRect(rect.left + 6, rect.top + 4, 240, 60);
+      const bitmap = await dialog.browsingContext.currentWindowGlobal.drawSnapshot(area, 1, "white");
+      const canvas = doc.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      bitmap.close();
+      return canvas.toDataURL();
+    }
+    function checkCopy(index) {
+      expect(list.selectedIndex).toBe(index);
+      const displayed = preview.value;
+      expect(displayed).toBe(expected[index]);
+      expect(doc.l10n.getAttributes(preview.labels[0]).args).toEqual({
+        position: index + 1, count: 3, source: index === 2 ? "openalex" : "crossref"
+      });
+      clickAtCenter(dialog, doc.getElementById("copy"));
+      expect(doc.getElementById("status").dataset.l10nId).toBe("search-bibtex-copied");
+      expect(Zotero.Utilities.Internal.getClipboard("text/plain")).toBe(displayed);
+    }
+    checkCopy(0);
+    const firstImage = await renderedPreview();
+    const point = center(list.options[1]);
+    dialog.windowUtils.sendMouseEvent("mousemove", ...point, 0, 0, 0);
+    dialog.windowUtils.sendMouseEvent("mousedown", ...point, 0, 1, 0);
+    try {
+      await new Promise(resolve => dialog.requestAnimationFrame(resolve));
+      expect(list.selectedIndex).toBe(1);
+      expect(preview.value).toBe(entryB);
+      const dragTo = (x, y) => dialog.windowUtils.sendMouseEvent(
+        "mousemove", x, y, 0, 0, 0, false, 0, dialog.MouseEvent.MOZ_SOURCE_MOUSE, true, false, 1
+      );
+      dragTo(...center(list.options[2]));
+      await new Promise(resolve => dialog.requestAnimationFrame(resolve));
+      expect(list.selectedIndex).toBe(2);
+      expect(preview.value).toBe(entryA);
+      dragTo(...point);
+    } finally {
+      dialog.windowUtils.sendMouseEvent("mouseup", ...point, 0, 1, 0);
+    }
+    checkCopy(1);
+    expect(await renderedPreview()).not.toBe(firstImage);
+    clickAtCenter(dialog, list.options[2]);
+    checkCopy(2);
+    expect(await renderedPreview()).toBe(firstImage);
+    clickAtCenter(dialog, list.options[0]);
+    checkCopy(0);
+    list.focus();
+    const input = Components.classes["@mozilla.org/text-input-processor;1"]
+      .createInstance(Components.interfaces.nsITextInputProcessor);
+    expect(input.beginInputTransactionForTests(dialog)).toBe(true);
+    const key = new dialog.KeyboardEvent("", { key: "ArrowDown", code: "ArrowDown", keyCode: 40 });
+    input.keydown(key);
+    input.keyup(key);
+    checkCopy(1);
   });
 
   it("saves, applies and resets settings through Zotero preferences", async () => {

@@ -40,10 +40,31 @@ async function load() {
   }
   list.disabled = false;
   list.selectedIndex = 0;
+  const previewLabel = preview.labels[0];
+  let displayedIndex;
+  let pendingFrame;
   function updatePreview() {
-    preview.value = formatBibtexText(results[list.selectedIndex].bibtex);
+    const index = list.selectedIndex;
+    if (index === displayedIndex) return;
+    displayedIndex = index;
+    const result = results[index];
+    preview.value = formatBibtexText(result.bibtex);
+    document.l10n.setAttributes(previewLabel, "search-bibtex-preview", {
+      position: index + 1, count: results.length, source: result.source
+    });
     document.l10n.setAttributes(status, "search-bibtex-found", { count: results.length });
   }
+  // Gecko highlights rows during a press or drag, then emits input on release.
+  function followPointer(event) {
+    if (!(event.buttons & 1) || pendingFrame !== undefined) return;
+    pendingFrame = requestAnimationFrame(() => {
+      pendingFrame = undefined;
+      updatePreview();
+    });
+  }
+  list.addEventListener("pointerdown", followPointer);
+  list.addEventListener("pointermove", followPointer);
+  list.addEventListener("input", updatePreview);
   list.addEventListener("change", updatePreview);
   updatePreview();
   list.focus();
