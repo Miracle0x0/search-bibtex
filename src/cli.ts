@@ -16,8 +16,8 @@ import {
 } from "./config.js";
 import { formatBibtexText } from "./bibtex.js";
 import { buildMetadataCandidate, buildTitleMetadataCandidate, generateSearchQueries } from "./metadata.js";
-import { extractPdfDocumentSnapshot } from "./pdf.js";
-import { searchBibtex, searchBibtexFromPdf } from "./search.js";
+import { extractPdfDocumentSnapshot, searchBibtexFromPdf } from "./pdf.js";
+import { searchBibtex } from "./search.js";
 import {
   formatSelectedResult,
   runInteractiveSelection,

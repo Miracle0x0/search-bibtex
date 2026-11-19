@@ -6,22 +6,9 @@ import nodePath from "node:path";
 import { parse as parseToml, type TomlTable } from "smol-toml";
 
 import { builtinPaperSources, type PaperSource, type SearchPreferences, type SortWeights } from "./types.js";
+import { defaultSearchParallel, defaultSearchPreferences, defaultSearchTimeoutSeconds } from "./defaults.js";
 
-export const defaultSearchPreferences: SearchPreferences = {
-  sourcePriority: [...builtinPaperSources],
-  weights: {
-    title: 0.45,
-    author: 0.2,
-    year: 0.1,
-    identifier: 0.2,
-    source: 0.05
-  },
-  limit: 10
-};
-
-export const defaultSearchParallel = true;
-export const defaultSearchTimeoutSeconds = 30;
-export const defaultSearchTimeoutMs = defaultSearchTimeoutSeconds * 1000;
+export { defaultSearchParallel, defaultSearchPreferences, defaultSearchTimeoutMs, defaultSearchTimeoutSeconds } from "./defaults.js";
 
 export interface SearchConfigInput {
   sourcePriority?: PaperSource[];

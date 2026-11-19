@@ -1,5 +1,5 @@
 import { normalizeDoi } from "./bibtex.js";
-import { stripArxivVersion } from "./metadata.js";
+import { stripArxivVersion } from "./queries.js";
 import type {
   PaperSource,
   PdfMetadataCandidate,

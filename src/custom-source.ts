@@ -6,7 +6,7 @@ import {
 } from "./bibtex.js";
 import type { CustomSourceConfig, CustomSourceFieldMap } from "./config.js";
 import { fetchJson, fetchText } from "./http.js";
-import { normalizeWhitespace } from "./metadata.js";
+import { normalizeWhitespace } from "./queries.js";
 import type { BibliographicCandidate } from "./ranking.js";
 import type { SearchSource, SourceSearchContext } from "./source.js";
 

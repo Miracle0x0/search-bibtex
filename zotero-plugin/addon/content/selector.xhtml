@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <head>
+    <title>Search BibTeX</title>
+    <link rel="localization" href="search-bibtex.ftl"/>
+    <link rel="stylesheet" href="selector.css"/>
+    <script type="module" src="selector.mjs"></script>
+  </head>
+  <body>
+    <h1 id="title"></h1>
+    <p id="status" role="status" data-l10n-id="search-bibtex-searching"></p>
+    <p id="issues" role="alert" hidden="hidden"></p>
+    <label for="candidates" data-l10n-id="search-bibtex-candidates"></label>
+    <select id="candidates" size="5" disabled="disabled"></select>
+    <label for="bibtex">BibTeX</label>
+    <textarea id="bibtex" readonly="readonly" spellcheck="false"></textarea>
+    <footer>
+      <button id="close" data-l10n-id="search-bibtex-close"></button>
+      <button id="copy" disabled="disabled" data-l10n-id="search-bibtex-copy"></button>
+    </footer>
+  </body>
+</html>

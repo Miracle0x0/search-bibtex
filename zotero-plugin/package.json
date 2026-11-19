@@ -1,0 +1,14 @@
+{
+  "name": "search-bibtex-zotero",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Miracle0x0/search-bibtex.git"
+  },
+  "scripts": {
+    "build": "node ../refs/zotero-plugin-scaffold/packages/scaffold/bin/zotero-plugin.mjs build",
+    "test": "node ../refs/zotero-plugin-scaffold/packages/scaffold/bin/zotero-plugin.mjs test --no-watch"
+  }
+}

@@ -1,6 +1,6 @@
 import type { FetchLike, FetchRequestOptions } from "./http.js";
 import { fetchText } from "./http.js";
-import { normalizeWhitespace, stripArxivVersion } from "./metadata.js";
+import { normalizeWhitespace, stripArxivVersion } from "./queries.js";
 import type { SearchResult } from "./types.js";
 
 export interface BibtexRecord {

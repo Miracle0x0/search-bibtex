@@ -1,0 +1,8 @@
+:root { color-scheme: light dark; font: menu; }
+body { margin: 0; padding: 1rem; box-sizing: border-box; min-height: 100vh; display: flex; flex-direction: column; gap: .5rem; }
+h1 { font-size: 1.15rem; margin: 0; overflow-wrap: anywhere; }
+p { margin: 0; }
+#issues { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 6rem; overflow: auto; }
+select, textarea, button { font: inherit; }
+textarea { flex: 1; min-height: 8rem; resize: vertical; font-family: monospace; }
+footer { display: flex; justify-content: flex-end; gap: .5rem; }

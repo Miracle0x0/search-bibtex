@@ -37,9 +37,9 @@ stdout BibTeX / JSON, stderr progress and source errors
 | Module | Responsibility |
 |---|---|
 | `types.ts` | Cross-module data structures, including `PdfMetadataCandidate`, `SearchQueryCandidate`, `SearchResult`, `SearchPreferences`, and `SearchSourceError`. |
-| `config.ts` | TOML parsing, default merging, source-priority validation, and custom source validation. |
+| `config.ts` / `defaults.ts` | CLI TOML parsing and source validation, with built-in defaults shared by the CLI and Zotero plugin. |
 | `pdf.ts` | PDF file reading and text snapshot extraction from the leading pages. |
-| `metadata.ts` | Metadata candidate and search query generation from PDF text or title input. |
+| `metadata.ts` / `queries.ts` | PDF metadata extraction and shared query generation from titles, authors and identifiers. |
 | `http.ts` | JSON/text fetch helpers and HTTP errors that preserve status and message. |
 | `source.ts` | Unified interface for built-in and custom sources. |
 | `custom-source.ts` | Declarative HTTP JSON sources, response path reading, and custom BibTeX strategies. |
@@ -71,7 +71,7 @@ The default source priority follows the same order. Each source search function 
 Adding a built-in source requires updating:
 
 1. The source list in `types.ts`.
-2. Default priority or validation in `config.ts`.
+2. The default TOML template in `config.ts`. Runtime defaults and source-name validation already use the list from `types.ts`.
 3. Search, normalization, and source registration in `search.ts`.
 4. Source-specific BibTeX retrieval in `bibtex.ts`, if needed.
 5. `tests/search.test.ts` or related tests.

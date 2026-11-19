@@ -5,10 +5,18 @@ import { createRequire } from "node:module";
 
 import pdfParse from "pdf-parse/lib/pdf-parse.js";
 
-import type { PdfDocumentSnapshot } from "./types.js";
+import { buildMetadataCandidate } from "./metadata.js";
+import { searchBibtex, type BibliographySearchOptions } from "./search.js";
+import type { PdfDocumentSnapshot, SearchResponse } from "./types.js";
 
 export interface PdfExtractionOptions {
   pages?: number;
+}
+
+export async function searchBibtexFromPdf(filePath: string, options: BibliographySearchOptions = {}): Promise<SearchResponse> {
+  const snapshot = await extractPdfDocumentSnapshot(filePath, { pages: options.pages });
+  const metadata = buildMetadataCandidate(snapshot);
+  return searchBibtex(metadata, options);
 }
 
 export async function extractPdfDocumentSnapshot(

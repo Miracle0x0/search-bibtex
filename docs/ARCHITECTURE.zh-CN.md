@@ -37,9 +37,9 @@ stdout BibTeX / JSON, stderr progress and source errors
 | Module | 职责 |
 |---|---|
 | `types.ts` | 定义跨模块数据结构，包括 `PdfMetadataCandidate`、`SearchQueryCandidate`、`SearchResult`、`SearchPreferences` 和 `SearchSourceError`。 |
-| `config.ts` | 解析 TOML 配置、合并默认值、校验来源优先级和自定义来源定义。 |
+| `config.ts` / `defaults.ts` | CLI 解析 TOML 并校验来源配置。CLI 和 Zotero 插件共享内置默认值。 |
 | `pdf.ts` | 读取 PDF 文件并提取前若干页文本快照。 |
-| `metadata.ts` | 从 PDF 文本或标题输入生成元数据候选和搜索查询。 |
+| `metadata.ts` / `queries.ts` | 从 PDF 文本提取元数据，共享查询模块按 DOI、arXiv 编号、标题和作者生成查询。 |
 | `http.ts` | 封装 JSON/text fetch 和 HTTP 错误，保留状态码和消息。 |
 | `source.ts` | 定义内置和自定义来源统一接口。 |
 | `custom-source.ts` | 实现声明式 HTTP JSON 来源、响应路径读取和自定义 BibTeX 策略。 |
@@ -71,7 +71,7 @@ semantic-scholar
 新增内置来源需要同时修改：
 
 1. `types.ts` 中的来源列表。
-2. `config.ts` 中的默认优先级或校验逻辑。
+2. `config.ts` 中的默认 TOML 模板。运行时默认值和来源名称校验直接使用 `types.ts` 中的列表。
 3. `search.ts` 中的搜索、归一化和来源注册逻辑。
 4. `bibtex.ts` 中的专用 BibTeX 获取逻辑，若该来源需要。
 5. `tests/search.test.ts` 或相关测试。

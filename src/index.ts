@@ -41,7 +41,7 @@ export {
   generateSearchQueries,
   stripArxivVersion
 } from "./metadata.js";
-export { extractPdfDocumentSnapshot } from "./pdf.js";
+export { extractPdfDocumentSnapshot, searchBibtexFromPdf } from "./pdf.js";
 export { rankBibliographicCandidates, scoreCandidate, textSimilarity } from "./ranking.js";
 export {
   createSelectionState,
@@ -58,8 +58,7 @@ export {
   normalizeArxivFeed,
   normalizeDblpHits,
   createSearchSourceRegistry,
-  searchBibtex,
-  searchBibtexFromPdf
+  searchBibtex
 } from "./search.js";
 export type {
   PaperSource,

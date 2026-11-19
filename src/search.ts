@@ -1,12 +1,12 @@
 import { XMLParser } from "fast-xml-parser";
 
 import { fetchBibtexForRecord } from "./bibtex.js";
-import { defaultSearchPreferences, defaultSearchTimeoutMs, type CustomSourceConfig } from "./config.js";
+import type { CustomSourceConfig } from "./config.js";
+import { defaultSearchPreferences, defaultSearchTimeoutMs } from "./defaults.js";
 import { createCustomSearchSource } from "./custom-source.js";
 import type { FetchLike } from "./http.js";
 import { fetchJson, fetchText, toSourceError } from "./http.js";
-import { buildMetadataCandidate, generateSearchQueries, normalizeWhitespace, stripArxivVersion } from "./metadata.js";
-import { extractPdfDocumentSnapshot } from "./pdf.js";
+import { generateSearchQueries, normalizeWhitespace, stripArxivVersion } from "./queries.js";
 import { type BibliographicCandidate, rankBibliographicCandidates } from "./ranking.js";
 import type { SearchSource, SearchSourceRegistry, SourceSearchContext } from "./source.js";
 import type {
@@ -49,12 +49,6 @@ const xmlParser = new XMLParser({
   ignoreAttributes: false,
   removeNSPrefix: true
 });
-
-export async function searchBibtexFromPdf(filePath: string, options: BibliographySearchOptions = {}): Promise<SearchResponse> {
-  const snapshot = await extractPdfDocumentSnapshot(filePath, { pages: options.pages });
-  const metadata = buildMetadataCandidate(snapshot);
-  return searchBibtex(metadata, options);
-}
 
 export async function searchBibtex(
   metadata: PdfMetadataCandidate,

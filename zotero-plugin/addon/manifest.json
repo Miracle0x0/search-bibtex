@@ -1,0 +1,14 @@
+{
+  "manifest_version": 2,
+  "name": "Search BibTeX",
+  "version": "__version__",
+  "description": "Search for ranked BibTeX candidates from Zotero library items.",
+  "homepage_url": "https://github.com/Miracle0x0/search-bibtex",
+  "applications": {
+    "zotero": {
+      "id": "search-bibtex@miracle0x0.github.io",
+      "strict_min_version": "8.0",
+      "strict_max_version": "10.*"
+    }
+  }
+}

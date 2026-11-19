@@ -1,0 +1,10 @@
+search-bibtex-menu =
+    .label = Search BibTeX…
+search-bibtex-searching = Searching bibliography sources…
+search-bibtex-found = Candidates found: { $count }
+search-bibtex-empty = No matching candidates.
+search-bibtex-failed = Search failed.
+search-bibtex-candidates = Ranked candidates
+search-bibtex-copy = Copy BibTeX
+search-bibtex-copied = BibTeX copied.
+search-bibtex-close = Close
