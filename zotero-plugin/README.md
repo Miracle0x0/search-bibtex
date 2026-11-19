@@ -1,10 +1,12 @@
 # Search BibTeX for Zotero
 
-在 Zotero 8–10 的文献库中右键单个普通条目，选择 **搜索 BibTeX…**。插件读取标题、作者、年份、DOI 和现代格式的 arXiv 编号，使用项目内置的六个来源和默认排序权重检索。选中候选即可预览并复制 BibTeX。关闭窗口会取消待完成的请求。某个来源返回 429 时，窗口会同时显示错误和其他来源的结果。
+在 Zotero 8–10 的文献库中右键单个普通条目，选择 **搜索 BibTeX…**。插件读取标题、作者、年份、DOI 和现代格式的 arXiv 编号，按设置中的来源和优先级检索。用鼠标单击候选行即可切换预览，点击 **复制 BibTeX** 复制当前条目。关闭窗口会取消待完成的请求。某个来源返回 429 时，窗口会同时显示错误和其他来源的结果。
 
 在 Zotero 的 **工具 → 插件** 中打开齿轮菜单，选择 **从文件安装插件**，再选择 `search-bibtex.xpi`。XPI 内含检索引擎，用户无需安装 Node.js 或 CLI。操作只读取文库已有的条目元数据，复制结果由用户确认。
 
-Right-click one bibliographic item and choose **Search BibTeX…** to search, preview a ranked candidate, and copy its BibTeX. Install `search-bibtex.xpi` from the gear menu in **Tools → Plugins**. The extension includes the search engine and uses its built-in sources and settings.
+在 **设置 → Search BibTeX** 勾选检索来源，用 **上移** 或 **下移** 调整优先级，也可设置候选数、超时秒数和并行检索。点击 **保存设置** 后，下次打开检索窗口时生效。**恢复默认设置** 会恢复全部六个来源、10 条候选、30 秒超时和并行检索。
+
+Right-click one bibliographic item and choose **Search BibTeX…** to search, preview a ranked candidate, and copy its BibTeX. Install `search-bibtex.xpi` from the gear menu in **Tools → Plugins**. In **Settings → Search BibTeX**, choose and reorder sources, set the result limit and timeout, and toggle parallel search. Click **Save settings** to apply your choices to the next search.
 
 ## 构建
 
@@ -21,7 +23,7 @@ pnpm --dir zotero-plugin run build
 
 ## 测试
 
-`pnpm test` 覆盖元数据映射、带来源错误的排序结果和取消请求。宿主测试使用独立的临时文库、模拟网络响应和剪贴板，在 Zotero 中验证右键菜单、候选预览、复制以及禁用插件时的清理。
+`pnpm test` 覆盖元数据映射、带来源错误的排序结果和取消请求。宿主测试使用独立的临时文库、模拟网络响应和剪贴板，在 Zotero 中验证设置的保存与生效、弹窗背景、鼠标选择及复制，以及禁用插件时的清理。
 
 ```bash
 ZOTERO_PLUGIN_ZOTERO_BIN_PATH=/path/to/zotero pnpm --dir zotero-plugin test

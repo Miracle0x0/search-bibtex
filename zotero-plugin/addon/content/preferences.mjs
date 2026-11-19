@@ -1,0 +1,91 @@
+import { defaultSettings, readSettings, resetSettings, saveSettings } from "./settings.mjs";
+
+const sourceLabels = {
+  dblp: "DBLP", arxiv: "arXiv", crossref: "Crossref", openalex: "OpenAlex",
+  doi: "DOI", "semantic-scholar": "Semantic Scholar"
+};
+
+export function initSettings(form, prefs) {
+  const doc = form.ownerDocument;
+  const element = tag => doc.createElementNS("http://www.w3.org/1999/xhtml", tag);
+  const list = form.querySelector("ol");
+  const status = form.querySelector('[role="status"]');
+  const { limit, timeout, parallel, defaults } = form.elements;
+
+  function clearStatus() {
+    status.removeAttribute("data-l10n-id");
+    status.replaceChildren();
+  }
+
+  function updateOrder() {
+    for (const row of list.children) {
+      const [up, down] = row.querySelectorAll("button");
+      up.disabled = !row.previousElementSibling;
+      down.disabled = !row.nextElementSibling;
+    }
+  }
+
+  function show(settings) {
+    limit.value = settings.limit;
+    timeout.value = settings.timeoutSeconds;
+    parallel.checked = settings.parallel;
+    list.replaceChildren();
+    const ordered = new Set([...settings.sourcePriority, ...defaultSettings.sourcePriority]);
+    for (const source of ordered) {
+      const row = element("li");
+      const label = element("label");
+      const checkbox = element("input");
+      checkbox.type = "checkbox";
+      checkbox.value = source;
+      checkbox.checked = settings.sourcePriority.includes(source);
+      label.append(checkbox, sourceLabels[source]);
+      row.append(label);
+      for (const direction of ["up", "down"]) {
+        const button = element("button");
+        button.type = "button";
+        doc.l10n.setAttributes(button, `search-bibtex-move-${direction}`, { source: sourceLabels[source] });
+        button.addEventListener("click", () => {
+          if (direction === "up") row.previousElementSibling.before(row);
+          else row.nextElementSibling.after(row);
+          updateOrder();
+          (button.disabled ? checkbox : button).focus();
+          clearStatus();
+        });
+        row.append(button);
+      }
+      list.append(row);
+    }
+    updateOrder();
+  }
+
+  form.addEventListener("input", clearStatus);
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    if (!form.checkValidity()) {
+      doc.l10n.setAttributes(status, "search-bibtex-invalid-number");
+      form.querySelector("input:invalid").focus();
+      return;
+    }
+    const sourcePriority = Array.from(list.querySelectorAll("input:checked"), input => input.value);
+    if (!sourcePriority.length) {
+      doc.l10n.setAttributes(status, "search-bibtex-choose-source");
+      list.querySelector("input").focus();
+      return;
+    }
+    saveSettings(prefs, {
+      sourcePriority, limit: limit.valueAsNumber, timeoutSeconds: timeout.valueAsNumber, parallel: parallel.checked
+    });
+    doc.l10n.setAttributes(status, "search-bibtex-saved");
+  });
+  defaults.addEventListener("click", () => {
+    resetSettings(prefs);
+    show(defaultSettings);
+    doc.l10n.setAttributes(status, "search-bibtex-restored");
+  });
+
+  try {
+    show(readSettings(prefs));
+  } catch (error) {
+    doc.l10n.setAttributes(status, "search-bibtex-settings-read-error", { detail: String(error) });
+  }
+}

@@ -1,6 +1,8 @@
 import { formatBibtexText, searchItem } from "./search.mjs";
 
-const { item, copy, onClose } = window.arguments[0];
+import { readSettings } from "./settings.mjs";
+
+const { item, prefs, copy, onClose } = window.arguments[0];
 const controller = new AbortController();
 const list = document.getElementById("candidates");
 const preview = document.getElementById("bibtex");
@@ -24,7 +26,7 @@ function showError(message) {
 
 async function load() {
   document.getElementById("title").textContent = item.getField("title", false, true) || item.getField("DOI");
-  const { results, sourceErrors } = await searchItem(item, controller.signal);
+  const { results, sourceErrors } = await searchItem(item, controller.signal, { settings: readSettings(prefs) });
   if (sourceErrors.length) {
     showError(sourceErrors.map(error => `${error.source}: ${error.message}`).join("\n"));
   }

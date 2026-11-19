@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { formatBibtexText, itemMetadata, searchItem } from "../src/search.js";
+import { defaultSettings } from "../src/settings.js";
 
 function item(fields: Record<string, string>) {
   return {
@@ -47,7 +48,7 @@ describe("Zotero library search", () => {
         default: throw new Error(`Unexpected test request: ${url}`);
       }
     };
-    const { results, sourceErrors } = await searchItem(item({ title: "A paper", year: "2024" }), new AbortController().signal, fetcher);
+    const { results, sourceErrors } = await searchItem(item({ title: "A paper", year: "2024" }), new AbortController().signal, { fetcher });
     expect(results.map(result => result.title)).toEqual(["A paper", "Another work"]);
     expect(formatBibtexText(results[0].bibtex)).toContain("author = {Ada Lovelace}");
     expect(sourceErrors).toEqual([expect.objectContaining({ source: "arxiv", status: 429 })]);
@@ -63,10 +64,29 @@ describe("Zotero library search", () => {
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       });
     });
-    const pending = searchItem(item({ title: "A paper" }), controller.signal, fetcher);
+    const pending = searchItem(item({ title: "A paper" }), controller.signal, { fetcher });
     expect(signals.length).toBeGreaterThan(0);
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
     expect(signals.every(signal => signal.aborted)).toBe(true);
+  });
+
+  it.each([true, false])("applies the configured timeout with parallel=%s", async parallel => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi.fn<typeof fetch>((_url, init) => new Promise((_resolve, reject) => {
+        const signal = init!.signal!;
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }));
+      const settings = { ...defaultSettings, sourcePriority: ["crossref", "dblp"], timeoutSeconds: 1, parallel };
+      const pending = searchItem(item({ title: "A paper" }), new AbortController().signal, { settings, fetcher });
+      expect(fetcher).toHaveBeenCalledTimes(parallel ? 2 : 1);
+      await vi.advanceTimersByTimeAsync(2000);
+      const { results, sourceErrors } = await pending;
+      expect(results).toEqual([]);
+      expect(sourceErrors[0].message).toContain("timed out after 1s");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -13,6 +13,13 @@ async function startup({ id, rootURI }) {
     ["content", "search-bibtex", rootURI + "content/"]
   ]);
 
+  await Zotero.PreferencePanes.register({
+    pluginID: id,
+    id: "search-bibtex-preferences",
+    src: "content/preferences.xhtml",
+    stylesheets: ["content/preferences.css"],
+    label: "Search BibTeX"
+  });
   for (const window of Zotero.getMainWindows()) onMainWindowLoad({ window });
   Zotero.MenuManager.registerMenu({
     menuID: "search-bibtex-item",
@@ -45,6 +52,7 @@ function openSearch(owner, item) {
   const window = owner.openDialog("chrome://search-bibtex/content/selector.xhtml", "",
     "chrome,centerscreen,resizable,width=720,height=540", {
       item,
+      prefs: Zotero.Prefs,
       copy: text => Zotero.Utilities.Internal.copyTextToClipboard(text),
       onClose(closed) {
         if (dialogs.get(owner)?.window === closed) dialogs.delete(owner);

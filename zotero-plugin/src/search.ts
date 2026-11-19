@@ -3,6 +3,8 @@ import { buildTitleMetadataCandidate, extractArxivId, normalizeWhitespace } from
 import { searchBibtex } from "../../src/search.js";
 import type { PdfMetadataCandidate } from "../../src/types.js";
 
+import { defaultSettings, type SearchSettings } from "./settings.js";
+
 interface ZoteroItem {
   key: string;
   getField(field: string, unformatted?: boolean, includeBaseMapped?: boolean): string;
@@ -31,9 +33,16 @@ export function itemMetadata(item: ZoteroItem): PdfMetadataCandidate {
   };
 }
 
-export async function searchItem(item: ZoteroItem, signal: AbortSignal, fetcher: typeof fetch = fetch) {
+export async function searchItem(
+  item: ZoteroItem,
+  signal: AbortSignal,
+  { settings = defaultSettings, fetcher = fetch }: { settings?: SearchSettings; fetcher?: typeof fetch } = {}
+) {
   signal.throwIfAborted();
   const { results, sourceErrors } = await searchBibtex(itemMetadata(item), {
+    preferences: { sourcePriority: settings.sourcePriority, limit: settings.limit },
+    timeoutMs: settings.timeoutSeconds * 1000,
+    parallel: settings.parallel,
     fetcher: (url, init) => fetcher(url, {
       ...init,
       credentials: "omit",

@@ -1,0 +1,28 @@
+<linkset>
+  <html:link rel="localization" href="search-bibtex.ftl"/>
+</linkset>
+<html:form id="search-bibtex-settings"
+  onload="event.waitUntil(import('chrome://search-bibtex/content/preferences.mjs').then(module => module.initSettings(this, Zotero.Prefs)))">
+  <html:fieldset>
+    <html:legend data-l10n-id="search-bibtex-sources"/>
+    <html:p data-l10n-id="search-bibtex-source-help"/>
+    <html:ol id="search-bibtex-source-list"/>
+  </html:fieldset>
+  <html:p>
+    <html:label for="search-bibtex-limit" data-l10n-id="search-bibtex-limit"/>
+    <html:input id="search-bibtex-limit" name="limit" type="number" min="1" step="1" required="required"/>
+  </html:p>
+  <html:p>
+    <html:label for="search-bibtex-timeout" data-l10n-id="search-bibtex-timeout"/>
+    <html:input id="search-bibtex-timeout" name="timeout" type="number" min="1" step="1" required="required"/>
+  </html:p>
+  <html:p>
+    <html:label>
+      <html:input name="parallel" type="checkbox"/>
+      <html:span data-l10n-id="search-bibtex-parallel"/>
+    </html:label>
+  </html:p>
+  <html:button type="submit" data-l10n-id="search-bibtex-save"/>
+  <html:button type="button" name="defaults" data-l10n-id="search-bibtex-reset"/>
+  <html:p id="search-bibtex-settings-status" role="status"/>
+</html:form>

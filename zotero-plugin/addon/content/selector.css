@@ -1,4 +1,6 @@
 :root { color-scheme: light dark; font: menu; }
+html, body { background-color: Canvas; color: CanvasText; }
+select, textarea { background-color: Field; color: FieldText; }
 body { margin: 0; padding: 1rem; box-sizing: border-box; min-height: 100vh; display: flex; flex-direction: column; gap: .5rem; }
 h1 { font-size: 1.15rem; margin: 0; overflow-wrap: anywhere; }
 p { margin: 0; }
