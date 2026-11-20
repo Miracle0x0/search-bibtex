@@ -52,6 +52,34 @@ describe("metadata extraction", () => {
     expect(metadata.year).toBe(2026);
   });
 
+  it("separates the first author from a wrapped title when the footnote is on its own line", () => {
+    const metadata = buildMetadataCandidate(snapshotFromLines("01-valid.pdf", [
+      "Trace-based Just-in-Time Type Specialization for Dynamic",
+      "Languages",
+      "Andreas Gal",
+      "∗+",
+      ", Brendan Eich",
+      "∗",
+      "Abstract"
+    ]));
+
+    expect(metadata.title).toBe("Trace-based Just-in-Time Type Specialization for Dynamic Languages");
+    expect(metadata.authors).toEqual(["Andreas Gal", "Brendan Eich"]);
+  });
+
+  it("keeps a name-shaped title continuation when a title footnote precedes the byline", () => {
+    const metadata = buildMetadataCandidate(snapshotFromLines("paper.pdf", [
+      "Fast Compilation for",
+      "Dynamic Languages",
+      "∗",
+      "Andreas Gal†, Brendan Eich‡",
+      "Abstract"
+    ]));
+
+    expect(metadata.title).toBe("Fast Compilation for Dynamic Languages");
+    expect(metadata.authors).toEqual(["Andreas Gal", "Brendan Eich"]);
+  });
+
   it("generates identifier queries before fuzzy title queries", () => {
     const metadata = buildMetadataCandidate(snapshotFromLines("3676642.3736114.pdf", [
       "Latest updates: https://dl.acm.org/doi/10.1145/3676642.3736114 .",

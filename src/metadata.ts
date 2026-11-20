@@ -6,6 +6,7 @@ import type { PdfDocumentSnapshot, PdfMetadataCandidate } from "./types.js";
 export * from "./queries.js";
 
 const YEAR_PATTERN = /\b(19[7-9][0-9]|20[0-9]{2})\b/g;
+const FOOTNOTE_LINE = /^[♣♢♡♠†‡∗*+\s]+$/;
 
 const FRONT_MATTER_PATTERNS = [
   /^proceedings of /i,
@@ -77,7 +78,7 @@ function detectTitle(snapshot: PdfDocumentSnapshot): TitleMatch {
       if (abstractIndex !== -1 && next >= abstractIndex) {
         break;
       }
-      if (!isTitleContinuation(nextLine)) {
+      if (!isTitleContinuation(nextLine) || hasDetachedAuthorFootnote(lines, next)) {
         break;
       }
       parts.push(cleanTitlePart(nextLine));
@@ -120,6 +121,18 @@ function isTitleStart(line: string): boolean {
     return false;
   }
   return /[A-Za-z]/.test(line);
+}
+
+function hasDetachedAuthorFootnote(lines: string[], index: number): boolean {
+  const name = lines[index];
+  if (!FOOTNOTE_LINE.test(lines[index + 1] ?? "") || splitAuthorText(name)[0] !== titleCaseAllCaps(name)) {
+    return false;
+  }
+
+  // A comma or another detached marker continues the byline. A fresh author
+  // line after the footnote can instead belong to a footnoted paper title.
+  const afterMarker = lines[index + 2] ?? "";
+  return /^[,;]/.test(afterMarker) || FOOTNOTE_LINE.test(lines[index + 3] ?? "") || splitAuthorText(afterMarker).length === 0;
 }
 
 function isTitleContinuation(line: string): boolean {
