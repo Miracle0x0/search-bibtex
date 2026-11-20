@@ -6,7 +6,7 @@ Language: [English](#english) | [中文](#中文)
 
 `search-bibtex` 是一个独立的论文 PDF 到 BibTeX 命令行工具。它从本地论文 PDF 中提取 DOI、arXiv ID、标题、作者和年份，查询 DBLP、arXiv、Crossref、OpenAlex、DOI 内容协商、Semantic Scholar 以及可选的自定义 HTTP JSON 来源，然后按配置的来源优先级和字段权重排序候选结果。用户可以在终端中交互选择 BibTeX，也可以用 `--select-index` 做非交互选择。
 
-项目以多平台二进制分发，不走 npm 发布。运行时代码不依赖 Paperlib，也不接入 Grok search；Grok search 只可作为开发期资料检索辅助工具。
+CLI 以多平台二进制分发，Zotero 插件打包为独立的 XPI。运行时代码不依赖 Paperlib，也不接入 Grok search；Grok search 只可作为开发期资料检索辅助工具。
 
 ### 功能
 
@@ -146,10 +146,10 @@ make build-binaries
 
 ### 开发文档
 
+- [CLI 与 Zotero 开发指南](CONTRIBUTING.zh-CN.md) / [Developer guide](CONTRIBUTING.md)
 - [配置](docs/CONFIGURATION.zh-CN.md) / [Configuration](docs/CONFIGURATION.md)
 - [架构](docs/ARCHITECTURE.zh-CN.md) / [Architecture](docs/ARCHITECTURE.md)
 - [测试](docs/TESTING.zh-CN.md) / [Testing](docs/TESTING.md)
-- [贡献](CONTRIBUTING.zh-CN.md) / [Contributing](CONTRIBUTING.md)
 - [发布](RELEASING.zh-CN.md) / [Releasing](RELEASING.md)
 - [变更记录](CHANGELOG.zh-CN.md) / [Changelog](CHANGELOG.md)
 
@@ -165,7 +165,7 @@ MIT，见 [LICENSE](LICENSE)。
 
 `search-bibtex` is a standalone CLI that turns academic paper PDFs into BibTeX candidates. It extracts DOI, arXiv ID, title, authors, and year from local PDFs, searches DBLP, arXiv, Crossref, OpenAlex, DOI content negotiation, Semantic Scholar, and optional custom HTTP JSON sources, then ranks candidates by configured source priority and field weights. Users can choose a result interactively in the terminal or select a 0-based result index for scripts.
 
-The project is distributed as multi-platform binaries, not as an npm package. Runtime code does not depend on Paperlib and does not integrate Grok search; Grok search may only be used as a development-time research aid.
+The CLI is distributed as platform-specific binaries. The Zotero plugin is packaged separately as an XPI. Runtime code does not depend on Paperlib and does not integrate Grok search; Grok search may only be used as a development-time research aid.
 
 ### Features
 
@@ -305,10 +305,10 @@ make build-binaries
 
 ### Development Docs
 
+- [Developer guide for CLI and Zotero](CONTRIBUTING.md) / [中文开发指南](CONTRIBUTING.zh-CN.md)
 - [Configuration](docs/CONFIGURATION.md) / [配置](docs/CONFIGURATION.zh-CN.md)
 - [Architecture](docs/ARCHITECTURE.md) / [架构](docs/ARCHITECTURE.zh-CN.md)
 - [Testing](docs/TESTING.md) / [测试](docs/TESTING.zh-CN.md)
-- [Contributing](CONTRIBUTING.md) / [贡献](CONTRIBUTING.zh-CN.md)
 - [Releasing](RELEASING.md) / [发布](RELEASING.zh-CN.md)
 - [Changelog](CHANGELOG.md) / [变更记录](CHANGELOG.zh-CN.md)
 

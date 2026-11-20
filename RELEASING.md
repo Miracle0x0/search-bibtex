@@ -1,6 +1,6 @@
 # Releasing
 
-This project is not published to npm. The external deliverables are multi-platform binaries under `dist-bin/<platform-arch>/`.
+The GitHub release workflow publishes CLI binaries from `dist-bin/<platform-arch>/`. The Zotero XPI has its own version in `zotero-plugin/package.json` and is packaged separately. [Plugin build](zotero-plugin/README.md#构建)
 
 ## Pre-Release Verification
 

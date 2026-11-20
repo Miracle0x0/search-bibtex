@@ -10,7 +10,14 @@ Right-click one bibliographic item and choose **Search BibTeX…** to search, pr
 
 ## 构建
 
-从仓库根目录运行以下命令。本项目在 Node.js 26 和 pnpm 12 下构建，使用参考目录中的 Zotero Plugin Scaffold。当前已验证的 scaffold 修订为 `cf6ac2ee3a67a6bf9a0cc7d1b620de8d2b75eda8`。全新检出需先将该修订检出到 `refs/zotero-plugin-scaffold`，构建和宿主测试脚本都会从该路径加载工具。[Scaffold 源码](https://github.com/zotero-plugin-dev/zotero-plugin-scaffold/tree/cf6ac2ee3a67a6bf9a0cc7d1b620de8d2b75eda8)
+以下命令在仓库根目录执行。当前验证环境为 Node.js 26、pnpm 12。全新检出先准备构建工具；已有 `refs/zotero-plugin-scaffold/` 时，用 `git -C refs/zotero-plugin-scaffold rev-parse HEAD` 核对修订即可。[Scaffold 源码](https://github.com/zotero-plugin-dev/zotero-plugin-scaffold/tree/cf6ac2ee3a67a6bf9a0cc7d1b620de8d2b75eda8)
+
+```bash
+git clone https://github.com/zotero-plugin-dev/zotero-plugin-scaffold.git refs/zotero-plugin-scaffold
+git -C refs/zotero-plugin-scaffold checkout --detach cf6ac2ee3a67a6bf9a0cc7d1b620de8d2b75eda8
+```
+
+安装依赖并构建 scaffold。此后修改插件代码，只需重复最后一条命令生成安装包。
 
 ```bash
 pnpm install --frozen-lockfile
@@ -23,8 +30,4 @@ pnpm --dir zotero-plugin run build
 
 ## 测试
 
-`pnpm test` 覆盖元数据映射、带来源错误的排序结果和取消请求。宿主测试使用独立的临时文库和模拟网络响应，在无头 Zotero 中验证设置、弹窗绘制和禁用插件时的清理，并逐字核对鼠标或键盘选中的候选、预览和剪贴板文本。
-
-```bash
-ZOTERO_PLUGIN_ZOTERO_BIN_PATH=/path/to/zotero pnpm --dir zotero-plugin test
-```
+根目录的 `pnpm test` 运行插件适配层单元测试。宿主测试另外启动 Zotero，验证设置、弹窗绘制、候选切换、复制和禁用插件。仓库本地宿主放在 `.local-tools/zotero/`，由 `ZOTERO_PLUGIN_ZOTERO_BIN_PATH` 指定可执行文件。运行命令与测试资料库的清理方法见[中文测试说明](../docs/TESTING.zh-CN.md#zotero-宿主测试)和 [English test guide](../docs/TESTING.md#zotero-host-tests)。

@@ -1,21 +1,14 @@
 # 测试
 
-## 本地校验
+## 根目录校验
 
-提交代码前运行：
-
-```bash
-make test
-make typecheck
-make build
-```
-
-对应 pnpm 命令：
+安装项目依赖后，在仓库根目录运行。Vitest 使用模拟来源响应，覆盖 CLI、共享内核和 Zotero 适配层。类型检查覆盖 TypeScript 源码、脚本和测试，编译后的 CLI 入口为 `dist/main.js`。
 
 ```bash
 pnpm test
 pnpm typecheck
 pnpm build
+node dist/main.js --help
 ```
 
 ## 测试范围
@@ -29,8 +22,20 @@ pnpm build
 | CLI 参数和命令行为 | `tests/cli.test.ts` |
 | BibTeX 获取、生成和规范化 | `tests/bibtex.test.ts` |
 | 现有 `.bib` 文件解析和更新 | `tests/bibtex-file.test.ts` |
+| Zotero 条目元数据、来源选择、请求取消和超时 | `zotero-plugin/test/search.test.ts` |
 
-单元测试使用 fake fetcher 覆盖网络边界。测试不应通过模拟成功路径隐藏真实错误。
+## Zotero 宿主测试
+
+按[插件构建说明](../zotero-plugin/README.md#构建)准备 scaffold。宿主用例位于 `zotero-plugin/host-test/selector.test.js`，在独立配置中运行真实的无头 Zotero，用模拟书目响应覆盖 429 和 503，并验证候选选择、预览绘制、剪贴板、设置以及禁用插件时的清理。
+
+`ZOTERO_PLUGIN_ZOTERO_BIN_PATH` 指向 Zotero 可执行文件的绝对路径。本工作区将 Linux x86_64 测试宿主保存在 Git 忽略的 `.local-tools/zotero/10.0.8-linux-x86_64/` 中。全新检出可将 Zotero 解包到该目录，也可使用本机已有安装的路径。在仓库根目录运行：
+
+```bash
+ZOTERO_PLUGIN_ZOTERO_BIN_PATH="$PWD/.local-tools/zotero/10.0.8-linux-x86_64/zotero" pnpm --dir zotero-plugin test
+pnpm --dir zotero-plugin run build
+```
+
+宿主测试会以测试模式重建 `.scaffold/build/`。最后执行生产构建，生成 `zotero-plugin/.scaffold/build/search-bibtex.xpi`。宿主退出后可删除 `zotero-plugin/.scaffold/test/`；下次测试会重新创建其中的配置、文库和测试插件。
 
 ## 端到端 PDF 测试
 
@@ -40,7 +45,7 @@ pnpm build
 make test-e2e
 ```
 
-`scripts/e2e-pdfs.ts` 覆盖 PDF 解析、搜索、排序、`--select-index 0` 选择和 BibTeX 首行校验。`tests/pdfs/` 为空时会跳过端到端测试；网络源错误会让测试失败。
+`scripts/e2e-pdfs.ts` 使用其 `samples` 数组中列出的三个文件名，通过库 API 完成 PDF 解析、搜索、排序、索引 0 选择，并校验标题与 BibTeX 首行。样本目录缺失或为空时跳过；目录有内容时需要备齐三份样本，来源报错会使测试失败。
 
 ## 二进制检查
 
@@ -83,7 +88,6 @@ codesign --sign - dist-bin/macos-arm64/search-bibtex
 
 ```bash
 git diff --check
-rg -n "develop\\.md|CONFIGURATION|ARCHITECTURE|TESTING|RELEASING|CONTRIBUTING|CHANGELOG" README.md docs CONTRIBUTING*.md RELEASING*.md CHANGELOG*.md SKILL.md
 ```
 
 如果命令名、选项名、配置字段或默认来源顺序发生变化，同步更新中英文 README、配置文档、架构文档和 `SKILL.md`。

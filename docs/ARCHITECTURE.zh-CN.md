@@ -1,35 +1,22 @@
 # 架构
 
-`search-bibtex` 是独立的 pnpm/TypeScript CLI。运行时代码不依赖 Paperlib 包、组件、hook、插件生命周期或内部数据结构；Paperlib 相关仓库只能作为参考材料。Grok search 不属于 CLI 或库 API 的运行时边界。
+Node.js CLI 和 Zotero 插件共享 TypeScript 检索内核，各自处理输入、设置和界面。Paperlib 仓库用于参考，Grok search 用于开发阶段的资料检索。
 
 ## 数据流
 
 ```text
-PDF path / title / BibTeX entry
-  |
-  v
-pdf.ts / metadata.ts / bibtex-file.ts
-  extract text, title, authors, DOI, arXiv ID, year
-  |
-  v
-search.ts
-  query DBLP / arXiv / Crossref / OpenAlex / DOI / Semantic Scholar / custom sources
-  normalize source records
-  |
-  v
-ranking.ts
-  score and sort candidates
-  |
-  v
-bibtex.ts
-  fetch source BibTeX or generate explicit BibTeX
-  |
-  v
-selection.ts / cli.ts
-  interactive selection or indexed selection
-  |
-  v
-stdout BibTeX / JSON, stderr progress and source errors
+CLI: PDF / title / .bib                  Zotero: selected library item
+pdf.ts / metadata.ts / bibtex-file.ts    zotero-plugin/src/search.ts
+                  \                         /
+                   +-- PdfMetadataCandidate --+
+                               |
+                   queries.ts -> search.ts
+                               |
+                     source records -> ranking.ts -> bibtex.ts
+                               |
+                           SearchResult[]
+                         /                 \
+       CLI stdout or TTY selection      Zotero preview -> clipboard
 ```
 
 ## 模块职责
@@ -74,7 +61,7 @@ semantic-scholar
 2. `config.ts` 中的默认 TOML 模板。运行时默认值和来源名称校验直接使用 `types.ts` 中的列表。
 3. `search.ts` 中的搜索、归一化和来源注册逻辑。
 4. `bibtex.ts` 中的专用 BibTeX 获取逻辑，若该来源需要。
-5. `tests/search.test.ts` 或相关测试。
+5. `zotero-plugin/addon/content/preferences.mjs` 中的来源名称及对应的检索测试。
 6. `README.md`、配置文档、架构文档和 `SKILL.md` 中的来源说明。
 
 自定义来源不修改源码，通过 `config.toml` 的 `[[sources]]` 声明加入。
@@ -83,13 +70,19 @@ semantic-scholar
 
 排序入口是 `rankBibliographicCandidates(metadata, candidates, preferences)`。结果写入 `SearchResult.score` 和 `SearchResult.scoreBreakdown`，供 JSON 输出和交互界面解释排序来源。
 
-`SearchPreferences.sourcePriority` 控制来源分。来源越靠前，`source` 分越高；来源分只参与排序，不会跳过低优先级来源。字段权重由 `SearchPreferences.weights` 控制，权重不自动归一化。
+`SearchPreferences.sourcePriority` 决定查询哪些来源及其优先级。靠前的来源得分更高，在串行模式下也会先查询。排序器使用 `SearchPreferences.weights` 指定的各项权重。
 
 ## CLI 边界
 
 进度信息和交互 UI 写入 stderr，机器可读 JSON 或 BibTeX 写入 stdout。`search` 和单标题 `search-title` 搜索成功后，在 TTY 中有多个候选时进入选择器，其他情况输出完整的 `SearchResponse` JSON。`select` 默认交互选择，指定 `--select-index` 时输出 `bibtex` 或 `json`。
 
 `update` 读取现有 `.bib` 文件并保留 citation key。TTY 环境中逐条确认；非 TTY 环境中使用排序第一的候选。无匹配条目保留原内容。
+
+## Zotero 插件边界
+
+`zotero-plugin/addon/bootstrap.js` 注册文库菜单和设置页，管理检索窗口。`zotero-plugin/src/search.ts` 将 Zotero 条目映射为共享元数据模型，把设置和取消信号传入检索流程。插件的 `src/settings.ts` 读写 Zotero 首选项，CLI 单独读取 TOML 配置。
+
+`zotero-plugin/zotero-plugin.config.mjs` 定义浏览器构建入口，这些入口引用的模块需要兼容浏览器。插件的 `addon/content/` 存放选择器与设置界面，`addon/locale/` 存放 Fluent 本地化文本。
 
 ## 构建产物
 

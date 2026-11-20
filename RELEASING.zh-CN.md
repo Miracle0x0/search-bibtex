@@ -1,6 +1,6 @@
 # 发布
 
-本项目不走 npm 发布。对外交付物是 `dist-bin/<platform-arch>/` 下的多平台二进制。
+GitHub 发布流程分发 `dist-bin/<platform-arch>/` 下的 CLI 二进制。Zotero 插件版本来自 `zotero-plugin/package.json`，XPI 单独打包。见[插件构建](zotero-plugin/README.md#构建)。
 
 ## 发布前校验
 

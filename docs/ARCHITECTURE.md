@@ -1,35 +1,22 @@
 # Architecture
 
-`search-bibtex` is a standalone pnpm/TypeScript CLI. Runtime code does not depend on Paperlib packages, components, hooks, plugin lifecycle, or internal data structures; Paperlib repositories are only reference material. Grok search is not part of the CLI or library runtime boundary.
+The Node.js CLI and the Zotero plugin use the same TypeScript search engine. Their inputs, settings and user interfaces are specific to each host. Paperlib repositories are reference material. Grok search is a development tool.
 
 ## Data Flow
 
 ```text
-PDF path / title / BibTeX entry
-  |
-  v
-pdf.ts / metadata.ts / bibtex-file.ts
-  extract text, title, authors, DOI, arXiv ID, year
-  |
-  v
-search.ts
-  query DBLP / arXiv / Crossref / OpenAlex / DOI / Semantic Scholar / custom sources
-  normalize source records
-  |
-  v
-ranking.ts
-  score and sort candidates
-  |
-  v
-bibtex.ts
-  fetch source BibTeX or generate explicit BibTeX
-  |
-  v
-selection.ts / cli.ts
-  interactive selection or indexed selection
-  |
-  v
-stdout BibTeX / JSON, stderr progress and source errors
+CLI: PDF / title / .bib                  Zotero: selected library item
+pdf.ts / metadata.ts / bibtex-file.ts    zotero-plugin/src/search.ts
+                  \                         /
+                   +-- PdfMetadataCandidate --+
+                               |
+                   queries.ts -> search.ts
+                               |
+                     source records -> ranking.ts -> bibtex.ts
+                               |
+                           SearchResult[]
+                         /                 \
+       CLI stdout or TTY selection      Zotero preview -> clipboard
 ```
 
 ## Module Responsibilities
@@ -74,7 +61,7 @@ Adding a built-in source requires updating:
 2. The default TOML template in `config.ts`. Runtime defaults and source-name validation already use the list from `types.ts`.
 3. Search, normalization, and source registration in `search.ts`.
 4. Source-specific BibTeX retrieval in `bibtex.ts`, if needed.
-5. `tests/search.test.ts` or related tests.
+5. The source label in `zotero-plugin/addon/content/preferences.mjs` and the corresponding search tests.
 6. Source documentation in `README.md`, configuration docs, architecture docs, and `SKILL.md`.
 
 Custom sources do not require source changes; they are declared through `[[sources]]` in `config.toml`.
@@ -83,13 +70,19 @@ Custom sources do not require source changes; they are declared through `[[sourc
 
 The ranking entry point is `rankBibliographicCandidates(metadata, candidates, preferences)`. Scores are written to `SearchResult.score` and `SearchResult.scoreBreakdown` so JSON output and the interactive UI can explain why a candidate ranked where it did.
 
-`SearchPreferences.sourcePriority` controls the source score. Earlier sources get higher source scores; the source score only affects ranking and does not skip lower-priority sources. Field weights are controlled by `SearchPreferences.weights` and are not normalized automatically.
+`SearchPreferences.sourcePriority` selects the sources to query and sets their priority. Earlier sources receive a higher source score and run first in serial mode. `SearchPreferences.weights` supplies the field weights used by the scorer.
 
 ## CLI Boundary
 
 Progress and interactive UI output go to stderr. Machine-readable JSON or BibTeX goes to stdout. On success, `search` and single-title `search-title` print the full `SearchResponse` as JSON unless they open the selector for multiple candidates in a TTY. `select` uses interactive selection by default and prints `bibtex` or `json` with `--select-index`.
 
 `update` reads existing `.bib` files and preserves citation keys. In a TTY it confirms each entry. Outside a TTY it uses the top-ranked candidate. Unmatched entries keep their original content.
+
+## Zotero plugin boundary
+
+`zotero-plugin/addon/bootstrap.js` registers the library menu and preference pane and owns the search windows. `zotero-plugin/src/search.ts` maps a Zotero item to the shared metadata model and passes settings and an abort signal into the search. `src/settings.ts` in the plugin reads and writes Zotero preferences. The CLI loads its own TOML configuration.
+
+The browser build entries are declared in `zotero-plugin/zotero-plugin.config.mjs`. Keep dependencies reachable from them browser-compatible. The selector and preferences live in `addon/content/` under the plugin, with Fluent strings in `addon/locale/`.
 
 ## Binary Build
 
