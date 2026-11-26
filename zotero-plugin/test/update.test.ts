@@ -502,6 +502,24 @@ describe("Zotero item update planner", () => {
     expect(zenodoPlan.projected.fields.publisher).toBe("Zenodo");
   });
 
+  it("strips DBLP 4-digit homonym suffixes from parsed creator names", () => {
+    const parsed: ParsedTranslatorItem = {
+      itemType: "conferencePaper",
+      fields: { title: "Paper", proceedingsTitle: "Proc. ACL", date: "2023" },
+      creators: [
+        { creatorType: "author", firstName: "Yizhong Wang", lastName: "0001" },
+        { creatorType: "author", firstName: "Wei Zhang 0002", lastName: "Chen" },
+        { creatorType: "author", name: "Alice Smith 0003" }
+      ]
+    };
+    const patch = normalizeCandidatePatch(parsed, makeResult({ source: "dblp" }), "@inproceedings{k, title={Paper}}");
+    expect(patch.creators).toEqual([
+      { creatorType: "author", firstName: "Yizhong", lastName: "Wang" },
+      { creatorType: "author", firstName: "Wei Zhang", lastName: "Chen" },
+      { creatorType: "author", name: "Alice Smith" }
+    ]);
+  });
+
   it("detects pre-commit conflicts and builds conditional partial/blocked undo plans", () => {
     const before: ItemSnapshot = {
       itemType: "preprint",

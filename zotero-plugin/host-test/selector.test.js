@@ -12,6 +12,14 @@ function clickAtCenter(win, element) {
   win.windowUtils.sendMouseEvent("mouseup", x, y, 0, 1, 0);
 }
 
+function candidateOptions(doc) {
+  return [...doc.querySelectorAll('#candidates [role="option"]')];
+}
+
+function selectedCandidateIndex(doc) {
+  return candidateOptions(doc).findIndex(el => el.getAttribute("aria-selected") === "true");
+}
+
 async function openSettings() {
   const win = Zotero.Utilities.Internal.openPreferences("search-bibtex-preferences");
   if (!win.Zotero_Preferences) {
@@ -70,8 +78,9 @@ describe("Search BibTeX in Zotero", () => {
   const title = "Offline Zotero integration fixture";
   const hosts = new Set();
   let main, item, clipboard, dialog, ready, sourcesUnavailable;
-  let crossrefItems, openalexWorks, arxivXml;
+  let crossrefItems, openalexWorks, arxivXml, dblpResponse;
   const doiEntries = new Map();
+  const dblpEntries = new Map();
   const observe = doc => {
     if (doc.documentURI !== "chrome://search-bibtex/content/selector.xhtml") return;
     dialog = doc.defaultView;
@@ -84,7 +93,8 @@ describe("Search BibTeX in Zotero", () => {
     });
     observer.observe(doc, { subtree: true, attributes: true, attributeFilter: ["data-l10n-id"] });
     dialog.fetch = async input => {
-      const host = new URL(input).hostname;
+      const parsedUrl = new URL(input);
+      const host = parsedUrl.hostname;
       hosts.add(host);
       if (sourcesUnavailable) return new Response("", { status: 503 });
       switch (host) {
@@ -94,12 +104,22 @@ describe("Search BibTeX in Zotero", () => {
         case "api.crossref.org": return Response.json({ message: { items: crossrefItems } });
         case "api.openalex.org": return Response.json({ results: openalexWorks });
         case "doi.org": {
-          const doi = decodeURIComponent(new URL(input).pathname.slice(1));
+          const doi = decodeURIComponent(parsedUrl.pathname.slice(1));
           if (!doiEntries.has(doi)) throw Error(`Unexpected DOI: ${doi}`);
           return new Response(doiEntries.get(doi));
         }
         case "api.semanticscholar.org": return Response.json({ data: [] });
-        case "dblp.org": return Response.json({ result: { hits: {} } });
+        case "dblp.org": {
+          if (parsedUrl.pathname.startsWith("/rec/")) {
+            const key = parsedUrl.pathname.slice("/rec/".length);
+            if (dblpEntries.has(key)) {
+              const entry = dblpEntries.get(key);
+              return entry instanceof Response ? entry : new Response(entry, { status: 200, headers: { "Content-Type": "application/x-bibtex" } });
+            }
+          }
+          if (dblpResponse instanceof Response) return dblpResponse.clone();
+          return Response.json(dblpResponse ?? { result: { hits: {} } });
+        }
         default: throw Error(`Unexpected test request to ${host}`);
       }
     };
@@ -122,6 +142,8 @@ describe("Search BibTeX in Zotero", () => {
     clipboard = Zotero.Utilities.Internal.copyTextToClipboard;
     hosts.clear();
     doiEntries.clear();
+    dblpEntries.clear();
+    dblpResponse = undefined;
     crossrefItems = [{ title: [title] }, { title: ["Second candidate"] }];
     openalexWorks = [];
     arxivXml = undefined;
@@ -142,9 +164,10 @@ describe("Search BibTeX in Zotero", () => {
     const doc = dialog.document;
     expect(doc.getElementById("issues").textContent).toContain("429");
     const list = doc.getElementById("candidates");
-    expect(list.length).toBe(2);
+    const options = candidateOptions(doc);
+    expect(options.length).toBe(2);
     expect(doc.getElementById("title").textContent).toBe(title);
-    expect(list.options[0].textContent).toContain(title);
+    expect(options[0].textContent).toContain(title);
     for (const scheme of ["light", "dark"]) {
       doc.documentElement.style.colorScheme = scheme;
       for (const el of [doc.documentElement, doc.body]) {
@@ -160,8 +183,9 @@ describe("Search BibTeX in Zotero", () => {
       snapshot.close();
       expect(ctx.getImageData(0, 0, 1, 1).data[3]).toBe(255);
     }
-    clickAtCenter(dialog, list.options[1]);
-    expect(list.selectedIndex).toBe(1);
+    clickAtCenter(dialog, options[1]);
+    expect(selectedCandidateIndex(doc)).toBe(1);
+    expect(list.getAttribute("aria-activedescendant")).toBe(options[1].id);
     let copied;
     Zotero.Utilities.Internal.copyTextToClipboard = text => { copied = text; };
     clickAtCenter(dialog, doc.getElementById("copy"));
@@ -202,11 +226,16 @@ describe("Search BibTeX in Zotero", () => {
     await openSearchMenu();
     const doc = dialog.document;
     const list = doc.getElementById("candidates");
+    const options = candidateOptions(doc);
     const preview = doc.getElementById("bibtex");
     const expected = [entryA, entryB, entryA];
-    expect(list.options.length).toBe(3);
-    expect(list.options[0].text).toBe(list.options[1].text);
-    expect(list.options[2].text).toContain("openalex");
+    expect(options.length).toBe(3);
+    expect(options[0].querySelector(".candidate-title").textContent).toBe(
+      options[1].querySelector(".candidate-title").textContent
+    );
+    expect(options[0].textContent).toContain(doiA);
+    expect(options[1].textContent).toContain(doiB);
+    expect(options[2].textContent).toContain("OpenAlex");
     async function renderedPreview() {
       const rect = preview.getBoundingClientRect();
       const area = new dialog.DOMRect(rect.left + 6, rect.top + 4, 240, 60);
@@ -219,7 +248,7 @@ describe("Search BibTeX in Zotero", () => {
       return canvas.toDataURL();
     }
     function checkCopy(index) {
-      expect(list.selectedIndex).toBe(index);
+      expect(selectedCandidateIndex(doc)).toBe(index);
       const displayed = preview.value;
       expect(displayed).toBe(expected[index]);
       expect(doc.l10n.getAttributes(preview.labels[0]).args).toEqual({
@@ -231,19 +260,19 @@ describe("Search BibTeX in Zotero", () => {
     }
     checkCopy(0);
     const firstImage = await renderedPreview();
-    const point = center(list.options[1]);
+    const point = center(options[1]);
     dialog.windowUtils.sendMouseEvent("mousemove", ...point, 0, 0, 0);
     dialog.windowUtils.sendMouseEvent("mousedown", ...point, 0, 1, 0);
     try {
       await new Promise(resolve => dialog.requestAnimationFrame(resolve));
-      expect(list.selectedIndex).toBe(1);
+      expect(selectedCandidateIndex(doc)).toBe(1);
       expect(preview.value).toBe(entryB);
       const dragTo = (x, y) => dialog.windowUtils.sendMouseEvent(
         "mousemove", x, y, 0, 0, 0, false, 0, dialog.MouseEvent.MOZ_SOURCE_MOUSE, true, false, 1
       );
-      dragTo(...center(list.options[2]));
+      dragTo(...center(options[2]));
       await new Promise(resolve => dialog.requestAnimationFrame(resolve));
-      expect(list.selectedIndex).toBe(2);
+      expect(selectedCandidateIndex(doc)).toBe(2);
       expect(preview.value).toBe(entryA);
       dragTo(...point);
     } finally {
@@ -251,10 +280,10 @@ describe("Search BibTeX in Zotero", () => {
     }
     checkCopy(1);
     expect(await renderedPreview()).not.toBe(firstImage);
-    clickAtCenter(dialog, list.options[2]);
+    clickAtCenter(dialog, options[2]);
     checkCopy(2);
     expect(await renderedPreview()).toBe(firstImage);
-    clickAtCenter(dialog, list.options[0]);
+    clickAtCenter(dialog, options[0]);
     checkCopy(0);
     list.focus();
     const input = Components.classes["@mozilla.org/text-input-processor;1"]
@@ -312,7 +341,7 @@ describe("Search BibTeX in Zotero", () => {
     hosts.clear();
     await openSearchMenu();
     expect([...hosts]).toEqual(["api.crossref.org", "dblp.org"]);
-    expect(dialog.document.getElementById("candidates").length).toBe(1);
+    expect(candidateOptions(dialog.document).length).toBe(1);
     expect(dialog.document.getElementById("update-mode").value).toBe("fill-empty");
     await waitForUpdateReady(dialog.document);
     expect(dialog.document.querySelector('[data-diff-kind="itemType"]')).toBeNull();
@@ -502,8 +531,12 @@ describe("Search BibTeX in Zotero", () => {
       expect(headerField).toBeTruthy();
       const typeRow = doc.querySelector('[data-diff-kind="itemType"]');
       expect(typeRow).toBeTruthy();
-      expect(doc.querySelector('[data-diff-kind="field"][data-diff-key="bookTitle"]')).toBeTruthy();
+      const movedRow = doc.querySelector('[data-diff-kind="field"][data-diff-key="bookTitle"]');
+      expect(movedRow).toBeTruthy();
       expect(doc.querySelector('[data-diff-kind="field"][data-diff-key="shortTitle"]')).toBeTruthy();
+      // Linked rows keep the same 4-column grid alignment as selectable rows
+      expect(Math.abs(typeRow.querySelector(".diff-field").getBoundingClientRect().left -
+        movedRow.querySelector(".diff-field").getBoundingClientRect().left)).toBeLessThan(2);
 
       // Uncheck itemType -> linked rows disappear
       doc.querySelector('[data-diff-kind="itemType"] input').click();
@@ -700,10 +733,10 @@ describe("Search BibTeX in Zotero", () => {
 
     await openSearchMenu();
     const doc = dialog.document;
-    const list = doc.getElementById("candidates");
+    const options = candidateOptions(doc);
     const applyButton = doc.getElementById("apply-update");
     const updateStatus = doc.getElementById("update-status");
-    const idxOf = needle => [...list.options].findIndex(option => option.textContent.includes(needle));
+    const idxOf = needle => options.findIndex(option => option.textContent.includes(needle));
     const badIdx = idxOf(title);
     const emptyIdx = idxOf("Empty Bib");
     const multiIdx = idxOf("Multi Bib");
@@ -711,20 +744,20 @@ describe("Search BibTeX in Zotero", () => {
     expect(Math.min(badIdx, emptyIdx, multiIdx, fastIdx)).toBeGreaterThanOrEqual(0);
 
     // Malformed BibTeX
-    clickAtCenter(dialog, list.options[badIdx]);
+    clickAtCenter(dialog, options[badIdx]);
     await waitForUpdateReady(doc);
     expect(["search-bibtex-update-parse-error", "search-bibtex-update-parse-empty"]).toContain(updateStatus.dataset.l10nId);
     expect(applyButton.disabled).toBe(true);
     expect(doc.getElementById("copy").disabled).toBe(false);
 
     // 0 items
-    clickAtCenter(dialog, list.options[emptyIdx]);
+    clickAtCenter(dialog, options[emptyIdx]);
     await waitForUpdateReady(doc);
     expect(updateStatus.dataset.l10nId).toBe("search-bibtex-update-parse-empty");
     expect(applyButton.disabled).toBe(true);
 
     // >1 items
-    clickAtCenter(dialog, list.options[multiIdx]);
+    clickAtCenter(dialog, options[multiIdx]);
     await waitForUpdateReady(doc);
     expect(updateStatus.dataset.l10nId).toBe("search-bibtex-update-parse-multiple");
     expect(applyButton.disabled).toBe(true);
@@ -743,9 +776,9 @@ describe("Search BibTeX in Zotero", () => {
     };
 
     try {
-      clickAtCenter(dialog, list.options[emptyIdx]); // slow candidate
+      clickAtCenter(dialog, options[emptyIdx]); // slow candidate
       expect(applyButton.disabled).toBe(true);
-      clickAtCenter(dialog, list.options[fastIdx]); // fast candidate
+      clickAtCenter(dialog, options[fastIdx]); // fast candidate
       await waitForUpdateReady(doc);
       expect(updateStatus.dataset.l10nId).toBe("search-bibtex-update-ready");
       expect(applyButton.disabled).toBe(false);
@@ -753,7 +786,7 @@ describe("Search BibTeX in Zotero", () => {
       // Now resolve slow candidate; stale completion must not overwrite fast candidate
       releaseSlow();
       await new Promise(resolve => dialog.setTimeout(resolve, 30));
-      expect(list.selectedIndex).toBe(fastIdx);
+      expect(selectedCandidateIndex(doc)).toBe(fastIdx);
       expect(updateStatus.dataset.l10nId).toBe("search-bibtex-update-ready");
       expect(doc.getElementById("bibtex").value).toContain("Fast Journal");
       expect(applyButton.disabled).toBe(false);
@@ -976,6 +1009,77 @@ describe("Search BibTeX in Zotero", () => {
       expect(afterRetry.getField("title")).toBe("Post-Fault Title");
     } finally {
       Zotero.Item.prototype.save = origSave;
+      const live = await Zotero.Items.getAsync(preprint.id);
+      if (live) await live.eraseTx();
+    }
+  });
+
+  it("handles DBLP HTTP 202 HTML challenge warnings and resolves DBLP crossref pairs with 0001 suffixes", async () => {
+    dblpResponse = new Response("<!doctype html><html><title>Making sure you're not a bot!</title></html>", {
+      status: 202,
+      headers: { "Content-Type": "text/html; charset=utf-8" }
+    });
+    crossrefItems = [{ title: [title] }];
+
+    await openSearchMenu();
+    let doc = dialog.document;
+    expect(doc.getElementById("issues").textContent).toContain("202");
+    expect(candidateOptions(doc).length).toBe(1);
+    await closeWindow(dialog);
+
+    const preprint = new Zotero.Item("preprint");
+    preprint.setField("title", "Crossref DBLP Paper");
+    await preprint.saveTx();
+    try {
+      dblpResponse = {
+        result: {
+          hits: {
+            hit: [{
+              info: {
+                title: "Crossref DBLP Paper.",
+                authors: { author: [{ text: "Yizhong Wang 0001" }] },
+                venue: "ACL",
+                year: "2023",
+                key: "conf/acl/Wang23"
+              }
+            }]
+          }
+        }
+      };
+      dblpEntries.set("conf/acl/Wang23.bib", [
+        "@inproceedings{DBLP:conf/acl/Wang23,",
+        "  author    = {Yizhong Wang 0001},",
+        "  title     = {Crossref DBLP Paper},",
+        "  pages     = {1--10},",
+        "  crossref  = {DBLP:conf/acl/2023}",
+        "}",
+        "@proceedings{DBLP:conf/acl/2023,",
+        "  editor    = {Program Chair},",
+        "  title     = {Proceedings of ACL 2023},",
+        "  publisher = {ACL},",
+        "  year      = {2023}",
+        "}"
+      ].join("\n"));
+      crossrefItems = [];
+      await main.ZoteroPane.selectItem(preprint.id);
+      await openSearchMenu();
+      doc = dialog.document;
+      await waitForUpdateReady(doc);
+      expect(doc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-ready");
+
+      await clickAndWaitUpdateStatus(doc, doc.getElementById("apply-update"), "search-bibtex-update-ready");
+      expect(doc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-applied");
+
+      Zotero.Items.unload(preprint.id);
+      const reloaded = await Zotero.Items.getAsync(preprint.id);
+      await reloaded.loadAllData();
+      expect(Zotero.ItemTypes.getName(reloaded.itemTypeID)).toBe("conferencePaper");
+      expect(reloaded.getField("proceedingsTitle")).toBe("Proceedings of ACL 2023");
+      expect(reloaded.getField("publisher")).toBe("ACL");
+      expect(Zotero.SearchBibtexHostBridge.readItemSnapshot(reloaded).creators).toEqual([
+        { creatorType: "author", firstName: "Yizhong", lastName: "Wang" }
+      ]);
+    } finally {
       const live = await Zotero.Items.getAsync(preprint.id);
       if (live) await live.eraseTx();
     }

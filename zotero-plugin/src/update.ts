@@ -239,6 +239,31 @@ export function normalizeCreator(creator: CreatorEntry & { fieldMode?: number })
   return { creatorType, firstName, lastName };
 }
 
+function cleanDblpCreator(creator: CreatorEntry): CreatorEntry {
+  const stripSuffix = (value: string) => normalizeWhitespace(value).replace(/\s+\d{4}$/, "");
+  if (creator.name !== undefined) {
+    return { creatorType: creator.creatorType, name: stripSuffix(creator.name) };
+  }
+  const firstName = stripSuffix(creator.firstName ?? "");
+  const lastName = (creator.lastName ?? "").trim();
+  if (firstName && /^\d{4}$/.test(lastName)) {
+    const parts = firstName.split(/\s+/);
+    if (parts.length > 1) {
+      return {
+        creatorType: creator.creatorType,
+        firstName: parts.slice(0, -1).join(" "),
+        lastName: parts[parts.length - 1]
+      };
+    }
+    return { creatorType: creator.creatorType, firstName: "", lastName: parts[0] };
+  }
+  return {
+    creatorType: creator.creatorType,
+    firstName,
+    lastName: stripSuffix(lastName)
+  };
+}
+
 export function formatCreatorsList(creators: CreatorEntry[]): string {
   return creators
     .map(c => c.name ? c.name : [c.firstName, c.lastName].filter(Boolean).join(" "))
@@ -462,7 +487,10 @@ export function normalizeCandidatePatch(
   }
 
   const isGenericMisc = itemType === "document" && (rawEntryType === "misc" || !rawEntryType);
-  const creators = parsed.creators.map(normalizeCreator);
+  const creators = parsed.creators.map(creator => {
+    const normalized = normalizeCreator(creator);
+    return result.source === "dblp" ? cleanDblpCreator(normalized) : normalized;
+  });
   const isDblpConference = result.source === "dblp" && itemType === "conferencePaper";
 
   return {

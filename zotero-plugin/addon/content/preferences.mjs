@@ -18,7 +18,11 @@ export function initSettings(form, prefs) {
   }
 
   function updateOrder() {
+    let rank = 1;
     for (const row of list.children) {
+      const rankEl = row.querySelector(".source-rank");
+      if (rankEl) rankEl.textContent = String(rank);
+      rank += 1;
       const [up, down] = row.querySelectorAll("button");
       up.disabled = !row.previousElementSibling;
       down.disabled = !row.nextElementSibling;
@@ -36,13 +40,15 @@ export function initSettings(form, prefs) {
     const ordered = new Set([...settings.sourcePriority, ...defaultSettings.sourcePriority]);
     for (const source of ordered) {
       const row = element("li");
+      const rank = element("span");
+      rank.className = "source-rank";
       const label = element("label");
       const checkbox = element("input");
       checkbox.type = "checkbox";
       checkbox.value = source;
       checkbox.checked = settings.sourcePriority.includes(source);
       label.append(checkbox, sourceLabels[source]);
-      row.append(label);
+      row.append(rank, label);
       for (const direction of ["up", "down"]) {
         const button = element("button");
         button.type = "button";

@@ -122,13 +122,37 @@ function createSchemaAdapter() {
   };
 }
 
+function resolveDblpCrossrefPair(items, bibtexString) {
+  if (!Array.isArray(items) || items.length !== 2) return items;
+  const [child, parent] = items;
+  if (!child || !parent || typeof parent.itemID !== "string") return items;
+  const crossrefMatch = String(bibtexString ?? "").match(/\bcrossref\s*=\s*[{"']?\s*([^},"\s]+)/i);
+  if (!crossrefMatch || crossrefMatch[1].toLowerCase() !== parent.itemID.trim().toLowerCase()) {
+    return items;
+  }
+  const merged = { ...child };
+  if (merged.itemType === "conferencePaper" && !merged.proceedingsTitle) {
+    merged.proceedingsTitle = parent.proceedingsTitle || parent.bookTitle || parent.title;
+  }
+  if (merged.itemType === "bookSection" && !merged.bookTitle) {
+    merged.bookTitle = parent.bookTitle || parent.title;
+  }
+  for (const field of ["publisher", "place", "eventPlace", "series", "seriesNumber", "volume", "date", "ISBN", "ISSN", "conferenceName"]) {
+    if (!merged[field] && parent[field]) {
+      merged[field] = parent[field];
+    }
+  }
+  return [merged];
+}
+
 async function parseBibtex(bibtexString) {
   try {
     await Zotero.Translators.init();
     const translate = new Zotero.Translate.Import();
     translate.setTranslator(BIBTEX_TRANSLATOR_ID);
     translate.setString(String(bibtexString ?? ""));
-    const items = await translate.translate({ libraryID: false, saveAttachments: false });
+    const rawItems = await translate.translate({ libraryID: false, saveAttachments: false });
+    const items = resolveDblpCrossrefPair(rawItems, bibtexString);
     if (!Array.isArray(items) || items.length !== 1) {
       return { ok: false, reason: "count", count: Array.isArray(items) ? items.length : 0 };
     }
@@ -394,7 +418,7 @@ function openSearch(owner, item) {
     throw new Error("Search BibTeX host bridge is not initialized.");
   }
   const window = owner.openDialog("chrome://search-bibtex/content/selector.xhtml", "",
-    "chrome,centerscreen,resizable,width=860,height=700", {
+    "chrome,centerscreen,resizable,width=1080,height=720", {
       item,
       prefs: Zotero.Prefs,
       copy: text => Zotero.Utilities.Internal.copyTextToClipboard(text),
