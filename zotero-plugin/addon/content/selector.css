@@ -1,10 +1,21 @@
 :root { color-scheme: light dark; font: menu; }
 html, body { background-color: Canvas; color: CanvasText; }
 select, textarea { background-color: Field; color: FieldText; }
-body { margin: 0; padding: 1rem; box-sizing: border-box; min-height: 100vh; display: flex; flex-direction: column; gap: .5rem; }
+body { margin: 0; padding: 1rem; box-sizing: border-box; height: 100vh; display: flex; flex-direction: column; gap: .5rem; }
 h1 { font-size: 1.15rem; margin: 0; overflow-wrap: anywhere; }
 p { margin: 0; }
-#issues { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 6rem; overflow: auto; }
+#issues, #update-conflicts { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 5rem; overflow: auto; }
+#update-conflicts { padding: .35rem .5rem; border: 1px solid GrayText; border-radius: 4px; background-color: Field; color: FieldText; }
 select, textarea, button { font: inherit; }
-textarea { flex: 1; min-height: 8rem; resize: vertical; font-family: monospace; }
+#update-preview { display: flex; flex-direction: column; gap: .35rem; min-height: 8rem; max-height: 16rem; border: 1px solid GrayText; border-radius: 4px; padding: .5rem; background-color: Canvas; color: CanvasText; }
+.update-header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-weight: 600; }
+#diff-list { overflow: auto; display: flex; flex-direction: column; gap: .25rem; }
+.diff-row { display: grid; grid-template-columns: auto minmax(8rem, 11rem) 1fr 1fr; gap: .5rem; align-items: start; padding: .2rem .25rem; border-bottom: 1px solid color-mix(in srgb, GrayText 30%, transparent); background-color: Field; color: FieldText; }
+.diff-row.diff-header { font-weight: 600; font-size: .88em; background-color: Canvas; color: CanvasText; position: sticky; top: 0; z-index: 1; }
+.diff-row.linked { padding-inline-start: 1.4rem; opacity: .9; }
+.diff-field { font-weight: 600; overflow-wrap: anywhere; }
+.diff-note { font-weight: 400; font-size: .88em; opacity: .8; display: block; }
+.diff-value { overflow-wrap: anywhere; white-space: pre-wrap; font-size: .92em; }
+.diff-empty { opacity: .6; font-style: italic; }
+textarea { flex: 1; min-height: 7rem; resize: vertical; font-family: monospace; }
 footer { display: flex; justify-content: flex-end; gap: .5rem; }

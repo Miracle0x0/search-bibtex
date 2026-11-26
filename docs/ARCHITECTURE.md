@@ -16,7 +16,11 @@ pdf.ts / metadata.ts / bibtex-file.ts    zotero-plugin/src/search.ts
                                |
                            SearchResult[]
                          /                 \
-       CLI stdout or TTY selection      Zotero preview -> clipboard
+       CLI stdout or TTY selection      Zotero selector
+                                         /            \
+                                 clipboard       BibTeX Translator + update.ts
+                                                       |
+                                              diff preview -> host tx / undo
 ```
 
 ## Module Responsibilities
@@ -80,7 +84,7 @@ Progress and interactive UI output go to stderr. Machine-readable JSON or BibTeX
 
 ## Zotero plugin boundary
 
-`zotero-plugin/addon/bootstrap.js` registers the library menu and preference pane and owns the search windows. `zotero-plugin/src/search.ts` maps a Zotero item to the shared metadata model and passes settings and an abort signal into the search. `src/settings.ts` in the plugin reads and writes Zotero preferences. The CLI loads its own TOML configuration.
+`zotero-plugin/addon/bootstrap.js` registers the library menu and preference pane, owns the search windows, and provides the privileged host bridge (`parseBibtex` via Zotero's built-in BibTeX Translator with `libraryID: false, saveAttachments: false`, schema/item projection on unsaved `Zotero.Item` instances, and `Zotero.DB.executeTransaction()` apply/undo transactions with pre-commit conflict checks and rollback recovery). `zotero-plugin/src/search.ts` maps a Zotero item to the shared metadata model and passes settings and an abort signal into the search. `zotero-plugin/src/update.ts` contains pure normalization, publication type classification, `Extra` line merging, diff planning, conflict detection, and conditional undo planning without Zotero runtime dependencies. `src/settings.ts` in the plugin reads and writes Zotero preferences (including backward-compatible `update` preferences). The CLI loads its own TOML configuration.
 
 The browser build entries are declared in `zotero-plugin/zotero-plugin.config.mjs`. Keep dependencies reachable from them browser-compatible. The selector and preferences live in `addon/content/` under the plugin, with Fluent strings in `addon/locale/`.
 

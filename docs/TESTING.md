@@ -22,11 +22,12 @@ node dist/main.js --help
 | CLI options and command behavior | `tests/cli.test.ts` |
 | BibTeX fetching, generation, and normalization | `tests/bibtex.test.ts` |
 | Existing `.bib` parsing and update behavior | `tests/bibtex-file.test.ts` |
-| Zotero metadata, source selection, cancellation and deadlines | `zotero-plugin/test/search.test.ts` |
+| Zotero metadata, source selection, settings compatibility, cancellation and deadlines | `zotero-plugin/test/search.test.ts` |
+| Zotero item update planning, Extra/creator merging, conflicts, and conditional undo | `zotero-plugin/test/update.test.ts` |
 
 ## Zotero host tests
 
-Build the scaffold once per checkout as described in the [plugin build guide](../zotero-plugin/README.md#构建). The host suite starts a real headless Zotero in a separate profile, supplies bibliographic responses including 429 and 503, and exercises selection, rendered preview, clipboard, preferences and plugin shutdown. Its entry point is `zotero-plugin/host-test/selector.test.js`.
+Build the scaffold once per checkout as described in the [plugin build guide](../zotero-plugin/README.md#构建). The host suite starts a real headless Zotero in a separate profile, supplies bibliographic responses including 429 and 503, and exercises selection, rendered preview, clipboard, preferences, built-in BibTeX Translator parsing, linked schema migrations, non-destructive item updates, pre-commit conflict checks, conditional undo, pre-save failure recovery, and plugin shutdown. Its entry point is `zotero-plugin/host-test/selector.test.js`.
 
 Set `ZOTERO_PLUGIN_ZOTERO_BIN_PATH` to the absolute path to the Zotero executable. This checkout keeps the Linux x86_64 test host under the Git-ignored `.local-tools/zotero/10.0.8-linux-x86_64/`. In a fresh checkout, unpack Zotero there or point the variable to your installation. From the repository root:
 

@@ -14,7 +14,7 @@ export default {
     define: { version: "{{version}}" },
     fluent: { prefixFluentMessages: false, prefixLocaleFiles: false, dts: false },
     esbuildOptions: [{
-      entryPoints: ["src/search.ts", "src/settings.ts"],
+      entryPoints: ["src/search.ts", "src/settings.ts", "src/update.ts"],
       outdir: `${dist}/addon/content`,
       outExtension: { ".js": ".mjs" },
       bundle: true,

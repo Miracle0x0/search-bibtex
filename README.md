@@ -17,7 +17,7 @@ CLI 以多平台二进制分发，Zotero 插件打包为独立的 XPI。运行�
 - 交互选择器支持 Vim 风格键位和过滤；脚本场景可直接选择 0-based index。
 - 更新 `.bib` 文件时保留原 citation key，只替换条目内容。
 - 网络失败、解析失败、无候选和无效配置会显式报错或写入 `sourceErrors`。
-- 在 Zotero 中使用已有条目元数据检索、预览并复制 BibTeX。[Zotero 插件](zotero-plugin/README.md)
+- 在 Zotero 中使用已有条目元数据检索、预览 BibTeX、对比字段差异并交互式更新或撤销条目，也可直接复制 BibTeX。[Zotero 插件](zotero-plugin/README.md)
 
 ### 安装
 
@@ -176,7 +176,7 @@ The CLI is distributed as platform-specific binaries. The Zotero plugin is packa
 - Use a Vim-style interactive selector with filtering, or choose a result by index for automation.
 - Refresh `.bib` entries while preserving original citation keys.
 - Surface network failures, parse failures, empty results, and invalid config as explicit errors or `sourceErrors`.
-- Search from a Zotero library item, preview a candidate, and copy its BibTeX. [Zotero plugin](zotero-plugin/README.md)
+- Search from a Zotero library item, preview BibTeX and field-level diffs, interactively update or undo the item, or copy its BibTeX. [Zotero plugin](zotero-plugin/README.md)
 
 ### Install
 

@@ -1,6 +1,7 @@
 refs/
 /.local-tools/zotero/
 PLAN.md
+plan-*.md
 pdfs/
 node_modules/
 dist/

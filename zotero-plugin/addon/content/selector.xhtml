@@ -12,11 +12,25 @@
     <p id="issues" role="alert" hidden="hidden"></p>
     <label for="candidates" data-l10n-id="search-bibtex-candidates"></label>
     <select id="candidates" size="5" disabled="disabled"></select>
+    <section id="update-preview">
+      <div class="update-header">
+        <span data-l10n-id="search-bibtex-update-preview-heading"></span>
+        <select id="update-mode" disabled="disabled">
+          <option value="overwrite" data-l10n-id="search-bibtex-update-mode-overwrite"></option>
+          <option value="fill-empty" data-l10n-id="search-bibtex-update-mode-fill-empty"></option>
+        </select>
+      </div>
+      <p id="update-status" role="status"></p>
+      <div id="update-conflicts" role="alert" hidden="hidden"></div>
+      <div id="diff-list"></div>
+    </section>
     <label for="bibtex">BibTeX</label>
     <textarea id="bibtex" readonly="readonly" spellcheck="false"></textarea>
     <footer>
       <button id="close" data-l10n-id="search-bibtex-close"></button>
       <button id="copy" disabled="disabled" data-l10n-id="search-bibtex-copy"></button>
+      <button id="undo-update" disabled="disabled" data-l10n-id="search-bibtex-undo-update"></button>
+      <button id="apply-update" disabled="disabled" data-l10n-id="search-bibtex-apply-update"></button>
     </footer>
   </body>
 </html>

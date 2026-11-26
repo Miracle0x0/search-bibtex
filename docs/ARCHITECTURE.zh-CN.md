@@ -16,7 +16,11 @@ pdf.ts / metadata.ts / bibtex-file.ts    zotero-plugin/src/search.ts
                                |
                            SearchResult[]
                          /                 \
-       CLI stdout or TTY selection      Zotero preview -> clipboard
+       CLI stdout or TTY selection      Zotero 选择器弹窗
+                                         /             \
+                                      剪贴板    BibTeX Translator + update.ts
+                                                        |
+                                             字段级差异预览 -> 事务写入 / 撤销
 ```
 
 ## 模块职责
@@ -80,7 +84,7 @@ semantic-scholar
 
 ## Zotero 插件边界
 
-`zotero-plugin/addon/bootstrap.js` 注册文库菜单和设置页，管理检索窗口。`zotero-plugin/src/search.ts` 将 Zotero 条目映射为共享元数据模型，把设置和取消信号传入检索流程。插件的 `src/settings.ts` 读写 Zotero 首选项，CLI 单独读取 TOML 配置。
+`zotero-plugin/addon/bootstrap.js` 注册文库菜单和设置页、管理检索窗口，并提供宿主桥接（通过内置 BibTeX Translator 以 `libraryID: false, saveAttachments: false` 解析 BibTeX、借助未保存的 `Zotero.Item` 演练类型迁移和字段映射，以及在 `Zotero.DB.executeTransaction()` 中执行提交前复核、写入、故障恢复与条件撤销）。`zotero-plugin/src/search.ts` 将 Zotero 条目映射为共享元数据模型，把设置和取消信号传入检索流程。`zotero-plugin/src/update.ts` 实现无 Zotero 运行时依赖的纯 TypeScript 更新规划逻辑（候选规范化、出版类型判型、创作者角色与 `Extra` 按行合并、Diff 计算、冲突检测及逆向撤销规划）。插件的 `src/settings.ts` 向后兼容地读写 Zotero 首选项（含 `update` 更新设置），CLI 单独读取 TOML 配置。
 
 `zotero-plugin/zotero-plugin.config.mjs` 定义浏览器构建入口，这些入口引用的模块需要兼容浏览器。插件的 `addon/content/` 存放选择器与设置界面，`addon/locale/` 存放 Fluent 本地化文本。
 

@@ -29,12 +29,48 @@ async function closeWindow(win) {
   await closed;
 }
 
+async function waitForUpdateReady(doc) {
+  const win = doc.defaultView;
+  const statusEl = doc.getElementById("update-status");
+  const settled = () => {
+    const id = statusEl?.dataset.l10nId;
+    return Boolean(id && id !== "search-bibtex-update-parsing");
+  };
+  if (settled()) return;
+  await new Promise(resolve => {
+    const observer = new win.MutationObserver(() => {
+      if (settled()) {
+        observer.disconnect();
+        resolve();
+      }
+    });
+    observer.observe(statusEl, { attributes: true, attributeFilter: ["data-l10n-id"] });
+  });
+}
+
+async function clickAndWaitUpdateStatus(doc, button, pendingId) {
+  const win = doc.defaultView;
+  const statusEl = doc.getElementById("update-status");
+  const done = new Promise(resolve => {
+    const observer = new win.MutationObserver(() => {
+      if (!button.disabled || statusEl.dataset.l10nId !== pendingId) {
+        observer.disconnect();
+        resolve();
+      }
+    });
+    observer.observe(statusEl, { attributes: true, attributeFilter: ["data-l10n-id", "data-l10n-args"] });
+    observer.observe(button, { attributes: true, attributeFilter: ["disabled"] });
+  });
+  clickAtCenter(win, button);
+  await done;
+}
+
 describe("Search BibTeX in Zotero", () => {
   const pref = "extensions.zotero.search-bibtex.searchSettings";
   const title = "Offline Zotero integration fixture";
   const hosts = new Set();
   let main, item, clipboard, dialog, ready, sourcesUnavailable;
-  let crossrefItems, openalexWorks;
+  let crossrefItems, openalexWorks, arxivXml;
   const doiEntries = new Map();
   const observe = doc => {
     if (doc.documentURI !== "chrome://search-bibtex/content/selector.xhtml") return;
@@ -52,7 +88,9 @@ describe("Search BibTeX in Zotero", () => {
       hosts.add(host);
       if (sourcesUnavailable) return new Response("", { status: 503 });
       switch (host) {
-        case "export.arxiv.org": return new Response("", { status: 429 });
+        case "export.arxiv.org":
+          if (arxivXml) return new Response(arxivXml, { status: 200, headers: { "Content-Type": "application/xml" } });
+          return new Response("", { status: 429 });
         case "api.crossref.org": return Response.json({ message: { items: crossrefItems } });
         case "api.openalex.org": return Response.json({ results: openalexWorks });
         case "doi.org": {
@@ -86,6 +124,7 @@ describe("Search BibTeX in Zotero", () => {
     doiEntries.clear();
     crossrefItems = [{ title: [title] }, { title: ["Second candidate"] }];
     openalexWorks = [];
+    arxivXml = undefined;
     sourcesUnavailable = false;
     Services.obs.addObserver(observe, "document-element-inserted");
   });
@@ -252,9 +291,20 @@ describe("Search BibTeX in Zotero", () => {
       const crossref = form.querySelector('[value="crossref"]').closest("li");
       crossref.querySelector("button").click();
       crossref.querySelector("button").click();
+      form.elements.updateMode.value = "fill-empty";
+      form.elements.updateItemType.click();
+      form.elements.updateCitationKey.click();
       form.querySelector('[type="submit"]').click();
       expect(JSON.parse(Zotero.Prefs.get(pref, true))).toEqual({
-        sourcePriority: ["crossref", "dblp"], limit: 1, timeoutSeconds: 5, parallel: false
+        sourcePriority: ["crossref", "dblp"],
+        limit: 1,
+        timeoutSeconds: 5,
+        parallel: false,
+        update: {
+          mode: "fill-empty",
+          updateItemType: false,
+          updateCitationKey: true
+        }
       });
     } finally {
       await closeWindow(win);
@@ -263,22 +313,38 @@ describe("Search BibTeX in Zotero", () => {
     await openSearchMenu();
     expect([...hosts]).toEqual(["api.crossref.org", "dblp.org"]);
     expect(dialog.document.getElementById("candidates").length).toBe(1);
+    expect(dialog.document.getElementById("update-mode").value).toBe("fill-empty");
+    await waitForUpdateReady(dialog.document);
+    expect(dialog.document.querySelector('[data-diff-kind="itemType"]')).toBeNull();
     await closeWindow(dialog);
 
     const reopened = await openSettings();
     try {
       expect(reopened.form.elements.limit.value).toBe("1");
       expect(reopened.form.querySelector("li input").value).toBe("crossref");
+      expect(reopened.form.elements.updateMode.value).toBe("fill-empty");
+      expect(reopened.form.elements.updateItemType.checked).toBe(false);
+      expect(reopened.form.elements.updateCitationKey.checked).toBe(true);
       reopened.form.elements.defaults.click();
       expect(reopened.form.elements.limit.value).toBe("10");
+      expect(reopened.form.elements.updateMode.value).toBe("overwrite");
+      expect(reopened.form.elements.updateItemType.checked).toBe(true);
+      expect(reopened.form.elements.updateCitationKey.checked).toBe(false);
       expect(Zotero.Prefs.get(pref, true)).toBeUndefined();
     } finally {
       await closeWindow(reopened.win);
     }
   });
 
-  it("lets the user reset an unreadable preference", async () => {
+  it("lets the user reset an unreadable preference and surfaces selector read errors cleanly", async () => {
     Zotero.Prefs.set(pref, "{", true);
+    await openSearchMenu();
+    expect(dialog.document.getElementById("status").dataset.l10nId).toBe("search-bibtex-failed");
+    expect(dialog.document.getElementById("issues").textContent).toBeTruthy();
+    const closed = new Promise(resolve => dialog.addEventListener("unload", resolve, { once: true }));
+    clickAtCenter(dialog, dialog.document.getElementById("close"));
+    await closed;
+
     const { win, form } = await openSettings();
     try {
       expect(form.querySelector('[role="status"]').dataset.l10nId).toBe("search-bibtex-settings-read-error");
@@ -288,6 +354,630 @@ describe("Search BibTeX in Zotero", () => {
       expect(Zotero.Prefs.get(pref, true)).toBeUndefined();
     } finally {
       await closeWindow(win);
+    }
+  });
+
+  it("stage 1 round-trip: upgrades arXiv preprint to conferencePaper and undoes cleanly", async () => {
+    const bridge = Zotero.SearchBibtexHostBridge;
+    expect(bridge).toBeTruthy();
+    const updateMod = await bridge.getUpdateModule();
+
+    const preprint = new Zotero.Item("preprint");
+    preprint.setField("title", "Stage 1 Preprint");
+    preprint.setField("repository", "arXiv");
+    preprint.setField("archiveID", "2401.12345v2");
+    preprint.setField("extra", "User Note: keep\nCitation Key: customKey");
+    preprint.setCreators([{ creatorType: "author", firstName: "Ada", lastName: "Lovelace" }]);
+    await preprint.saveTx();
+
+    try {
+      const initialCount = await Zotero.Items.getAllIDs(preprint.libraryID);
+      const bibNoPublisher = [
+        "@inproceedings{conf2024,",
+        "  title = {Stage 1 Conference Paper},",
+        "  booktitle = {Proc. ICML},",
+        "  author = {Ada Lovelace},",
+        "  year = {2024},",
+        "  pages = {10--20},",
+        "  doi = {10.1145/123456}",
+        "}"
+      ].join("\n");
+      const parsed1 = await bridge.parseBibtex(bibNoPublisher);
+      expect(parsed1).toEqual({ ok: true, parsed: expect.any(Object) });
+
+      const patch1 = updateMod.normalizeCandidatePatch(parsed1.parsed, {
+        source: "dblp",
+        title: "Stage 1 Conference Paper",
+        authors: ["Ada Lovelace"],
+        year: 2024,
+        doi: "10.1145/123456",
+        matchedQuery: "title",
+        score: 1,
+        scoreBreakdown: { title: 1, author: 0, year: 0, identifier: 0, source: 0 },
+        bibtex: bibNoPublisher
+      }, bibNoPublisher);
+
+      const beforeSnap = bridge.readItemSnapshot(preprint);
+      const plan1 = updateMod.buildUpdatePlan(beforeSnap, patch1, bridge.schema);
+      expect(plan1.effectiveItemType).toBe("conferencePaper");
+      expect(plan1.projected.fields.publisher ?? "").toBe("");
+      expect(plan1.projected.fields.extra).toBe("User Note: keep\nCitation Key: customKey\narXiv: 2401.12345v2");
+
+      const applyRes1 = await bridge.applyUpdateTransaction({
+        libraryID: preprint.libraryID,
+        itemKey: preprint.key,
+        patch: patch1,
+        settings: { mode: "overwrite", updateItemType: true, updateCitationKey: false },
+        selection: {},
+        expectedPlan: plan1
+      });
+      expect(applyRes1).toEqual({ ok: true, snapshot: expect.any(Object), committed: expect.any(Object) });
+
+      Zotero.Items.unload(preprint.id);
+      const reloaded1 = await Zotero.Items.getAsync(preprint.id);
+      await reloaded1.loadAllData();
+      expect(bridge.readItemSnapshot(reloaded1)).toEqual(plan1.projected);
+      expect((await Zotero.Items.getAllIDs(preprint.libraryID)).length).toBe(initialCount.length);
+
+      const undoRes1 = await bridge.undoUpdateTransaction({ committed: applyRes1.committed });
+      expect(undoRes1).toEqual(expect.objectContaining({ ok: true }));
+      Zotero.Items.unload(preprint.id);
+      const reloadedUndo = await Zotero.Items.getAsync(preprint.id);
+      await reloadedUndo.loadAllData();
+      expect(bridge.readItemSnapshot(reloadedUndo)).toEqual(beforeSnap);
+
+      const bibWithPublisher = [
+        "@inproceedings{conf2024pub,",
+        "  title = {Stage 1 Conference Paper},",
+        "  booktitle = {Proc. ICML},",
+        "  publisher = {ACM},",
+        "  author = {Ada Lovelace},",
+        "  year = {2024}",
+        "}"
+      ].join("\n");
+      const parsed2 = await bridge.parseBibtex(bibWithPublisher);
+      expect(parsed2).toEqual({ ok: true, parsed: expect.any(Object) });
+      const patch2 = updateMod.normalizeCandidatePatch(parsed2.parsed, {
+        source: "dblp",
+        title: "Stage 1 Conference Paper",
+        authors: ["Ada Lovelace"],
+        year: 2024,
+        matchedQuery: "title",
+        score: 1,
+        scoreBreakdown: { title: 1, author: 0, year: 0, identifier: 0, source: 0 },
+        bibtex: bibWithPublisher
+      }, bibWithPublisher);
+      const plan2 = updateMod.buildUpdatePlan(beforeSnap, patch2, bridge.schema);
+      expect(plan2.projected.fields.publisher).toBe("ACM");
+      const applyRes2 = await bridge.applyUpdateTransaction({
+        libraryID: preprint.libraryID,
+        itemKey: preprint.key,
+        patch: patch2,
+        settings: { mode: "overwrite", updateItemType: true, updateCitationKey: false },
+        selection: {},
+        expectedPlan: plan2
+      });
+      expect(applyRes2).toEqual({ ok: true, snapshot: expect.any(Object), committed: expect.any(Object) });
+      Zotero.Items.unload(preprint.id);
+      const reloaded2 = await Zotero.Items.getAsync(preprint.id);
+      await reloaded2.loadAllData();
+      expect(reloaded2.getField("publisher")).toBe("ACM");
+    } finally {
+      const live = await Zotero.Items.getByLibraryAndKeyAsync(preprint.libraryID, preprint.key);
+      if (live) await live.eraseTx();
+    }
+  });
+
+  it("shows linked migrations for book->bookSection and case->journalArticle and respects itemType checkbox", async () => {
+    const bridge = Zotero.SearchBibtexHostBridge;
+    const book = new Zotero.Item("book");
+    book.setField("title", "Original Book");
+    book.setField("shortTitle", "OrigShort");
+    await book.saveTx();
+
+    const legalCase = new Zotero.Item("case");
+    legalCase.setField("caseName", "Doe v. Roe");
+    legalCase.setField("court", "Supreme Court");
+    legalCase.setField("docketNumber", "24-001");
+    legalCase.setCreators([{ creatorType: "counsel", firstName: "Jane", lastName: "Counsel" }]);
+    await legalCase.saveTx();
+
+    try {
+      const doiBookSec = "10.1234/booksec";
+      doiEntries.set(doiBookSec, [
+        "@incollection{ch1,",
+        "  title = {Chapter One},",
+        "  booktitle = {Original Book},",
+        "  pages = {1--15},",
+        `  doi = {${doiBookSec}}`,
+        "}"
+      ].join("\n"));
+      crossrefItems = [{ title: ["Chapter One"], DOI: doiBookSec }];
+      await main.ZoteroPane.selectItem(book.id);
+      await openSearchMenu();
+      const doc = dialog.document;
+      await waitForUpdateReady(doc);
+
+      const headerField = doc.querySelector('.diff-row.diff-header [data-l10n-id="search-bibtex-diff-field"]');
+      expect(headerField).toBeTruthy();
+      const typeRow = doc.querySelector('[data-diff-kind="itemType"]');
+      expect(typeRow).toBeTruthy();
+      expect(doc.querySelector('[data-diff-kind="field"][data-diff-key="bookTitle"]')).toBeTruthy();
+      expect(doc.querySelector('[data-diff-kind="field"][data-diff-key="shortTitle"]')).toBeTruthy();
+
+      // Uncheck itemType -> linked rows disappear
+      doc.querySelector('[data-diff-kind="itemType"] input').click();
+      expect(doc.querySelector('[data-diff-kind="field"][data-diff-key="bookTitle"]')).toBeNull();
+      expect(doc.querySelector('[data-diff-kind="field"][data-diff-key="shortTitle"]')).toBeNull();
+
+      // Recheck itemType & apply -> saved item matches projection
+      doc.querySelector('[data-diff-kind="itemType"] input').click();
+      expect(doc.querySelector('[data-diff-kind="field"][data-diff-key="bookTitle"]')).toBeTruthy();
+      await clickAndWaitUpdateStatus(doc, doc.getElementById("apply-update"), "search-bibtex-update-ready");
+      expect(doc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-applied");
+
+      Zotero.Items.unload(book.id);
+      const reloadedBook = await Zotero.Items.getAsync(book.id);
+      await reloadedBook.loadAllData();
+      expect(Zotero.ItemTypes.getName(reloadedBook.itemTypeID)).toBe("bookSection");
+      expect(reloadedBook.getField("title")).toBe("Chapter One");
+      expect(reloadedBook.getField("bookTitle")).toBe("Original Book");
+      expect(reloadedBook.getField("shortTitle")).toBe("");
+      await closeWindow(dialog);
+
+      // case -> journalArticle with incompatible counsel role
+      const doiArticle = "10.1234/case-to-article";
+      doiEntries.set(doiArticle, [
+        "@article{caseart,",
+        "  title = {Case Analysis},",
+        "  journal = {Law Review},",
+        "  year = {2024},",
+        `  doi = {${doiArticle}}`,
+        "}"
+      ].join("\n"));
+      crossrefItems = [{ title: ["Case Analysis"], DOI: doiArticle }];
+      await main.ZoteroPane.selectItem(legalCase.id);
+      await openSearchMenu();
+      const caseDoc = dialog.document;
+      await waitForUpdateReady(caseDoc);
+      expect(caseDoc.querySelector('[data-diff-kind="field"][data-diff-key="court"]')).toBeTruthy();
+      expect(caseDoc.querySelector('[data-diff-kind="field"][data-diff-key="docketNumber"]')).toBeTruthy();
+      expect(caseDoc.querySelector('[data-diff-kind="creator"][data-diff-key="counsel"]')).toBeTruthy();
+      expect(caseDoc.querySelector('[data-diff-kind="creator"][data-diff-key="contributor"]')).toBeTruthy();
+
+      await clickAndWaitUpdateStatus(caseDoc, caseDoc.getElementById("apply-update"), "search-bibtex-update-ready");
+      expect(caseDoc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-applied");
+      Zotero.Items.unload(legalCase.id);
+      const reloadedCase = await Zotero.Items.getAsync(legalCase.id);
+      await reloadedCase.loadAllData();
+      expect(Zotero.ItemTypes.getName(reloadedCase.itemTypeID)).toBe("journalArticle");
+      expect(reloadedCase.getField("court")).toBe("");
+      expect(reloadedCase.getField("docketNumber")).toBe("");
+      expect(bridge.readItemSnapshot(reloadedCase).creators).toEqual([
+        { creatorType: "contributor", firstName: "Jane", lastName: "Counsel" }
+      ]);
+    } finally {
+      for (const id of [book.id, legalCase.id]) {
+        const live = await Zotero.Items.getAsync(id);
+        if (live) await live.eraseTx();
+      }
+    }
+  });
+
+  it("updates via arXiv formal DOI with LaTeX accents while preserving attachments, annotations, notes, tags, collections and relations", async () => {
+    const paper = new Zotero.Item("preprint");
+    paper.setField("title", "Draft Neural Study");
+    paper.setField("repository", "arXiv");
+    paper.setField("archiveID", "2403.01234v1");
+    paper.setField("callNumber", "QA76.7");
+    paper.addTag("user-tag");
+    await paper.saveTx();
+
+    const relatedTarget = new Zotero.Item("document");
+    relatedTarget.setField("title", "Related Work");
+    await relatedTarget.saveTx();
+    paper.addRelatedItem(relatedTarget);
+    await paper.saveTx();
+
+    const collection = new Zotero.Collection();
+    collection.libraryID = paper.libraryID;
+    collection.name = "Preserved Collection";
+    await collection.saveTx();
+    paper.addToCollection(collection.id);
+    await paper.saveTx();
+
+    const pdfFile = Zotero.getTempDirectory();
+    pdfFile.append(`draft-${Date.now()}.pdf`);
+    await Zotero.File.putContentsAsync(pdfFile, "%PDF-1.4\n%%EOF\n");
+    const attachment = await Zotero.Attachments.importFromFile({
+      file: pdfFile,
+      parentItemID: paper.id,
+      contentType: "application/pdf",
+      title: "Draft PDF"
+    });
+    const annotation = new Zotero.Item("annotation");
+    annotation.libraryID = attachment.libraryID;
+    annotation.parentID = attachment.id;
+    annotation.annotationType = "highlight";
+    annotation.annotationText = "Key theorem";
+    annotation.annotationPageLabel = "1";
+    annotation.annotationSortIndex = "00000|000001|00000";
+    annotation.annotationPosition = JSON.stringify({ pageIndex: 0, rects: [[0, 0, 10, 10]] });
+    await annotation.saveTx();
+
+    const note = new Zotero.Item("note");
+    note.libraryID = paper.libraryID;
+    note.parentID = paper.id;
+    note.setNote("<p>Preserved child note</p>");
+    await note.saveTx();
+
+    try {
+      const originalDateAdded = paper.dateAdded;
+      const formalDoi = "10.1145/latex.accents";
+      arxivXml = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">',
+        "  <entry>",
+        "    <id>http://arxiv.org/abs/2403.01234v1</id>",
+        "    <published>2024-03-01T00:00:00Z</published>",
+        "    <title>Neural Study</title>",
+        "    <author><name>Kurt Gödel</name></author>",
+        `    <arxiv:doi>${formalDoi}</arxiv:doi>`,
+        "  </entry>",
+        "</feed>"
+      ].join("");
+      doiEntries.set(formalDoi, [
+        "@inproceedings{godel2024,",
+        "  title = {Neural Study on {G{\\\"o}del} Logic},",
+        "  booktitle = {Proceedings of STOC},",
+        "  author = {Kurt G{\\\"o}del},",
+        "  editor = {Ada Lovelace},",
+        "  pages = {100--112},",
+        "  year = {2024},",
+        `  doi = {${formalDoi}}`,
+        "}"
+      ].join("\n"));
+      crossrefItems = [];
+
+      await main.ZoteroPane.selectItem(paper.id);
+      await openSearchMenu();
+      const doc = dialog.document;
+      await waitForUpdateReady(doc);
+
+      const titleRow = doc.querySelector('[data-diff-kind="field"][data-diff-key="title"]');
+      expect(titleRow.textContent).toContain("Gödel");
+      const typeRow = doc.querySelector('[data-diff-kind="itemType"]');
+      expect(typeRow.textContent).toContain("Conference Paper");
+
+      await clickAndWaitUpdateStatus(doc, doc.getElementById("apply-update"), "search-bibtex-update-ready");
+      expect(doc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-applied");
+
+      Zotero.Items.unload(paper.id);
+      const reloaded = await Zotero.Items.getAsync(paper.id);
+      await reloaded.loadAllData();
+      expect(Zotero.ItemTypes.getName(reloaded.itemTypeID)).toBe("conferencePaper");
+      expect(reloaded.getField("title")).toBe("Neural Study on Gödel Logic");
+      expect(reloaded.getField("proceedingsTitle")).toBe("Proceedings of STOC");
+      expect(reloaded.getField("pages")).toBe("100–112");
+      expect(reloaded.getField("callNumber")).toBe("QA76.7");
+      expect(reloaded.getField("extra")).toContain("arXiv: 2403.01234v1");
+      expect(reloaded.dateAdded).toBe(originalDateAdded);
+      expect(reloaded.getTags().map(t => t.tag)).toEqual(["user-tag"]);
+      expect(reloaded.getCollections()).toEqual([collection.id]);
+      expect(reloaded.relatedItems).toEqual([relatedTarget.key]);
+      expect(reloaded.getAttachments()).toEqual([attachment.id]);
+      expect(reloaded.getNotes()).toEqual([note.id]);
+      const reloadedAttachment = await Zotero.Items.getAsync(attachment.id);
+      await reloadedAttachment.loadAllData();
+      expect(reloadedAttachment.getAnnotations().map(a => a.id)).toEqual([annotation.id]);
+    } finally {
+      await collection.eraseTx();
+      for (const id of [paper.id, relatedTarget.id]) {
+        const live = await Zotero.Items.getAsync(id);
+        if (live) await live.eraseTx();
+      }
+    }
+  });
+
+  it("handles parse errors, empty/multiple translator results, and slow-vs-fast candidate switching", async () => {
+    const initialIds = await Zotero.Items.getAllIDs(item.libraryID);
+    const badDoi = "10.1234/bad-syntax";
+    const emptyDoi = "10.1234/empty-bib";
+    const multiDoi = "10.1234/multi-bib";
+    const fastDoi = "10.1234/fast-valid";
+
+    doiEntries.set(badDoi, "@article{broken, title = {unclosed");
+    doiEntries.set(emptyDoi, "% only a comment, no entries");
+    doiEntries.set(multiDoi, "@article{a, title={One}}\n@article{b, title={Two}}");
+    doiEntries.set(fastDoi, `@article{fast,\n  title = {${title}},\n  journal = {Fast Journal},\n  year = {2025}\n}`);
+
+    crossrefItems = [
+      { title: [title], DOI: badDoi },
+      { title: ["Empty Bib"], DOI: emptyDoi },
+      { title: ["Multi Bib"], DOI: multiDoi },
+      { title: ["Fast Valid"], DOI: fastDoi }
+    ];
+
+    await openSearchMenu();
+    const doc = dialog.document;
+    const list = doc.getElementById("candidates");
+    const applyButton = doc.getElementById("apply-update");
+    const updateStatus = doc.getElementById("update-status");
+    const idxOf = needle => [...list.options].findIndex(option => option.textContent.includes(needle));
+    const badIdx = idxOf(title);
+    const emptyIdx = idxOf("Empty Bib");
+    const multiIdx = idxOf("Multi Bib");
+    const fastIdx = idxOf("Fast Valid");
+    expect(Math.min(badIdx, emptyIdx, multiIdx, fastIdx)).toBeGreaterThanOrEqual(0);
+
+    // Malformed BibTeX
+    clickAtCenter(dialog, list.options[badIdx]);
+    await waitForUpdateReady(doc);
+    expect(["search-bibtex-update-parse-error", "search-bibtex-update-parse-empty"]).toContain(updateStatus.dataset.l10nId);
+    expect(applyButton.disabled).toBe(true);
+    expect(doc.getElementById("copy").disabled).toBe(false);
+
+    // 0 items
+    clickAtCenter(dialog, list.options[emptyIdx]);
+    await waitForUpdateReady(doc);
+    expect(updateStatus.dataset.l10nId).toBe("search-bibtex-update-parse-empty");
+    expect(applyButton.disabled).toBe(true);
+
+    // >1 items
+    clickAtCenter(dialog, list.options[multiIdx]);
+    await waitForUpdateReady(doc);
+    expect(updateStatus.dataset.l10nId).toBe("search-bibtex-update-parse-multiple");
+    expect(applyButton.disabled).toBe(true);
+
+    // Slow vs fast switching: make parseBibtex slow for Empty Bib and fast for Fast Valid
+    const bridge = dialog.arguments[0].hostBridge;
+    const origParse = bridge.parseBibtex;
+    let releaseSlow;
+    const slowGate = new Promise(resolve => { releaseSlow = resolve; });
+    bridge.parseBibtex = async bib => {
+      if (bib.includes("% only a comment")) {
+        await slowGate;
+        return origParse(bib);
+      }
+      return origParse(bib);
+    };
+
+    try {
+      clickAtCenter(dialog, list.options[emptyIdx]); // slow candidate
+      expect(applyButton.disabled).toBe(true);
+      clickAtCenter(dialog, list.options[fastIdx]); // fast candidate
+      await waitForUpdateReady(doc);
+      expect(updateStatus.dataset.l10nId).toBe("search-bibtex-update-ready");
+      expect(applyButton.disabled).toBe(false);
+
+      // Now resolve slow candidate; stale completion must not overwrite fast candidate
+      releaseSlow();
+      await new Promise(resolve => dialog.setTimeout(resolve, 30));
+      expect(list.selectedIndex).toBe(fastIdx);
+      expect(updateStatus.dataset.l10nId).toBe("search-bibtex-update-ready");
+      expect(doc.getElementById("bibtex").value).toContain("Fast Journal");
+      expect(applyButton.disabled).toBe(false);
+    } finally {
+      bridge.parseBibtex = origParse;
+    }
+
+    expect((await Zotero.Items.getAllIDs(item.libraryID)).length).toBe(initialIds.length);
+  });
+
+  it("refuses stale commits after external edits and handles readonly/deleted states on update and undo", async () => {
+    const book = new Zotero.Item("book");
+    book.setField("title", "Concurrent Book");
+    await book.saveTx();
+
+    try {
+      const doi = "10.1234/concurrent-book";
+      doiEntries.set(doi, `@incollection{conc,\n  title = {New Chapter},\n  booktitle = {Concurrent Book},\n  doi = {${doi}}\n}`);
+      crossrefItems = [{ title: ["New Chapter"], DOI: doi }];
+      await main.ZoteroPane.selectItem(book.id);
+      await openSearchMenu();
+      const doc = dialog.document;
+      await waitForUpdateReady(doc);
+
+      // External edit before commit: add shortTitle that book->bookSection will clear
+      book.setField("shortTitle", "AddedExternally");
+      await book.saveTx();
+
+      await clickAndWaitUpdateStatus(doc, doc.getElementById("apply-update"), "search-bibtex-update-ready");
+      expect(doc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-external-conflict");
+      expect(doc.querySelector('[data-diff-kind="field"][data-diff-key="shortTitle"]')).toBeTruthy();
+
+      // Reconfirming with refreshed preview succeeds
+      await clickAndWaitUpdateStatus(doc, doc.getElementById("apply-update"), "search-bibtex-update-external-conflict");
+      expect(doc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-applied");
+
+      // Readonly item blocks undo and update
+      const origIsEditable = Zotero.Item.prototype.isEditable;
+      Zotero.Item.prototype.isEditable = function (...args) {
+        if (this.id === book.id) return false;
+        return origIsEditable.apply(this, args);
+      };
+      try {
+        await clickAndWaitUpdateStatus(doc, doc.getElementById("undo-update"), "search-bibtex-update-applied");
+        expect(doc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-readonly");
+      } finally {
+        Zotero.Item.prototype.isEditable = origIsEditable;
+      }
+
+      // Undo succeeds once editable, enabling apply-update again, then readonly blocks apply-update
+      await clickAndWaitUpdateStatus(doc, doc.getElementById("undo-update"), "search-bibtex-update-readonly");
+      expect(doc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-undo-applied");
+
+      Zotero.Item.prototype.isEditable = function (...args) {
+        if (this.id === book.id) return false;
+        return origIsEditable.apply(this, args);
+      };
+      try {
+        await clickAndWaitUpdateStatus(doc, doc.getElementById("apply-update"), "search-bibtex-undo-applied");
+        expect(doc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-readonly");
+      } finally {
+        Zotero.Item.prototype.isEditable = origIsEditable;
+      }
+
+      // Reopen selector, apply, and verify deleted (trashed) item blocks both undo and update
+      await closeWindow(dialog);
+      await openSearchMenu();
+      const doc2 = dialog.document;
+      await waitForUpdateReady(doc2);
+      await clickAndWaitUpdateStatus(doc2, doc2.getElementById("apply-update"), "search-bibtex-update-ready");
+      expect(doc2.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-applied");
+
+      book.deleted = true;
+      await book.saveTx();
+      await clickAndWaitUpdateStatus(doc2, doc2.getElementById("undo-update"), "search-bibtex-update-applied");
+      expect(doc2.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-deleted");
+
+      book.deleted = false;
+      await book.saveTx();
+      await clickAndWaitUpdateStatus(doc2, doc2.getElementById("undo-update"), "search-bibtex-update-deleted");
+      expect(doc2.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-undo-applied");
+
+      book.deleted = true;
+      await book.saveTx();
+      await clickAndWaitUpdateStatus(doc2, doc2.getElementById("apply-update"), "search-bibtex-undo-applied");
+      expect(doc2.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-deleted");
+    } finally {
+      const live = await Zotero.Items.getAsync(book.id);
+      if (live) await live.eraseTx();
+    }
+  });
+
+  it("performs conditional partial undo and blocks reverse type switch when external fields would be cleared", async () => {
+    const preprint = new Zotero.Item("preprint");
+    preprint.setField("title", "Original Preprint");
+    preprint.setField("repository", "arXiv");
+    preprint.setField("archiveID", "2405.00001v1");
+    preprint.setField("extra", "Initial Note");
+    await preprint.saveTx();
+
+    try {
+      const doi = "10.1234/undo-partial";
+      doiEntries.set(doi, `@inproceedings{u,\n  title = {Updated Title},\n  booktitle = {Proc. ACL},\n  pages = {1--9},\n  year = {2024},\n  doi = {${doi}}\n}`);
+      crossrefItems = [{ title: ["Updated Title"], DOI: doi }];
+      await main.ZoteroPane.selectItem(preprint.id);
+      await openSearchMenu();
+      const doc = dialog.document;
+      await waitForUpdateReady(doc);
+
+      await clickAndWaitUpdateStatus(doc, doc.getElementById("apply-update"), "search-bibtex-update-ready");
+      expect(doc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-applied");
+
+      // Post-update external edits: modify title, add abstractNote, add handwritten Extra line
+      const live = await Zotero.Items.getAsync(preprint.id);
+      await live.loadAllData();
+      live.setField("title", "User Edited Title");
+      live.setField("abstractNote", "User Abstract");
+      live.setField("extra", `${live.getField("extra")}\nUser Later Note`);
+      await live.saveTx();
+
+      await clickAndWaitUpdateStatus(doc, doc.getElementById("undo-update"), "search-bibtex-update-applied");
+      expect(doc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-undo-partial");
+
+      Zotero.Items.unload(preprint.id);
+      const afterPartial = await Zotero.Items.getAsync(preprint.id);
+      await afterPartial.loadAllData();
+      expect(Zotero.ItemTypes.getName(afterPartial.itemTypeID)).toBe("preprint");
+      expect(afterPartial.getField("title")).toBe("User Edited Title");
+      expect(afterPartial.getField("abstractNote")).toBe("User Abstract");
+      expect(afterPartial.getField("extra")).toBe("Initial Note\nUser Later Note");
+      expect(afterPartial.getField("archiveID")).toBe("2405.00001v1");
+
+      // Now update again and externally edit proceedingsTitle (invalid in preprint) -> type rollback blocked
+      await closeWindow(dialog);
+      await openSearchMenu();
+      const doc2 = dialog.document;
+      await waitForUpdateReady(doc2);
+      await clickAndWaitUpdateStatus(doc2, doc2.getElementById("apply-update"), "search-bibtex-update-ready");
+      expect(doc2.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-applied");
+
+      const live2 = await Zotero.Items.getAsync(preprint.id);
+      await live2.loadAllData();
+      live2.setField("proceedingsTitle", "Edited Proceedings Name");
+      await live2.saveTx();
+
+      await clickAndWaitUpdateStatus(doc2, doc2.getElementById("undo-update"), "search-bibtex-update-applied");
+      expect(["search-bibtex-undo-partial", "search-bibtex-undo-all-conflicted"]).toContain(
+        doc2.getElementById("update-status").dataset.l10nId
+      );
+
+      Zotero.Items.unload(preprint.id);
+      const afterBlocked = await Zotero.Items.getAsync(preprint.id);
+      await afterBlocked.loadAllData();
+      expect(Zotero.ItemTypes.getName(afterBlocked.itemTypeID)).toBe("conferencePaper");
+      expect(afterBlocked.getField("proceedingsTitle")).toBe("Edited Proceedings Name");
+      expect(afterBlocked.getField("extra")).toContain("arXiv: 2405.00001v1");
+    } finally {
+      const live = await Zotero.Items.getAsync(preprint.id);
+      if (live) await live.eraseTx();
+    }
+  });
+
+  it("recovers cleanly after a pre-save exception and succeeds once on retry", async () => {
+    const bridge = Zotero.SearchBibtexHostBridge;
+    const preprint = new Zotero.Item("preprint");
+    preprint.setField("title", "Pre-Fault Title");
+    preprint.setField("repository", "arXiv");
+    preprint.setField("archiveID", "2406.00001");
+    await preprint.saveTx();
+
+    const origSave = Zotero.Item.prototype.save;
+    try {
+      const doi = "10.1234/pre-save-fault";
+      doiEntries.set(doi, `@inproceedings{fault2024,\n  title = {Post-Fault Title},\n  booktitle = {Proc. Fault},\n  year = {2024},\n  doi = {${doi}}\n}`);
+      crossrefItems = [{ title: ["Post-Fault Title"], DOI: doi }];
+
+      await main.ZoteroPane.selectItem(preprint.id);
+      await openSearchMenu();
+      const doc = dialog.document;
+      await waitForUpdateReady(doc);
+
+      const beforeSnap = bridge.readItemSnapshot(preprint);
+      let failOnce = true;
+      Zotero.Item.prototype.save = async function (...args) {
+        if (this.id === preprint.id && failOnce) {
+          failOnce = false;
+          expect(Zotero.ItemTypes.getName(this.itemTypeID)).toBe("conferencePaper");
+          throw new Error("Simulated save failure");
+        }
+        return origSave.apply(this, args);
+      };
+
+      try {
+        await clickAndWaitUpdateStatus(doc, doc.getElementById("apply-update"), "search-bibtex-update-ready");
+      } finally {
+        Zotero.Item.prototype.save = origSave;
+      }
+
+      expect(doc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-tx-failed");
+      expect(doc.getElementById("issues").textContent).toContain("Simulated save failure");
+      expect(doc.getElementById("undo-update").disabled).toBe(true);
+      // In-memory reference must have zero partial edits
+      expect(bridge.readItemSnapshot(preprint)).toEqual(beforeSnap);
+
+      // Independent DB reload must also have zero partial edits
+      Zotero.Items.unload(preprint.id);
+      const freshReload = await Zotero.Items.getAsync(preprint.id);
+      await freshReload.loadAllData();
+      expect(bridge.readItemSnapshot(freshReload)).toEqual(beforeSnap);
+
+      // Retry with fresh preview commits once
+      await clickAndWaitUpdateStatus(doc, doc.getElementById("apply-update"), "search-bibtex-update-tx-failed");
+      expect(doc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-applied");
+      expect(doc.getElementById("undo-update").disabled).toBe(false);
+
+      Zotero.Items.unload(preprint.id);
+      const afterRetry = await Zotero.Items.getAsync(preprint.id);
+      await afterRetry.loadAllData();
+      expect(Zotero.ItemTypes.getName(afterRetry.itemTypeID)).toBe("conferencePaper");
+      expect(afterRetry.getField("title")).toBe("Post-Fault Title");
+    } finally {
+      Zotero.Item.prototype.save = origSave;
+      const live = await Zotero.Items.getAsync(preprint.id);
+      if (live) await live.eraseTx();
     }
   });
 });

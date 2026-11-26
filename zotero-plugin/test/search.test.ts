@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { formatBibtexText, itemMetadata, searchItem } from "../src/search.js";
-import { defaultSettings } from "../src/settings.js";
+import { defaultSettings, readSettings, resetSettings, saveSettings } from "../src/settings.js";
 
 function item(fields: Record<string, string>) {
   return {
@@ -87,6 +87,102 @@ describe("Zotero library search", () => {
       expect(sourceErrors[0].message).toContain("timed out after 1s");
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("reads legacy settings without update field, saves update preferences, and restores defaults", () => {
+    const store = new Map<string, string>();
+    const prefs = {
+      get(name: string) {
+        return store.get(name);
+      },
+      set(name: string, value: string) {
+        store.set(name, value);
+      },
+      clear(name: string) {
+        store.delete(name);
+      }
+    };
+
+    expect(readSettings(prefs)).toEqual(defaultSettings);
+
+    store.set("extensions.zotero.search-bibtex.searchSettings", JSON.stringify({
+      sourcePriority: ["dblp", "crossref"],
+      limit: 5,
+      timeoutSeconds: 15,
+      parallel: false
+    }));
+    expect(readSettings(prefs)).toEqual({
+      sourcePriority: ["dblp", "crossref"],
+      limit: 5,
+      timeoutSeconds: 15,
+      parallel: false,
+      update: {
+        mode: "overwrite",
+        updateItemType: true,
+        updateCitationKey: false
+      }
+    });
+
+    saveSettings(prefs, {
+      sourcePriority: ["crossref"],
+      limit: 3,
+      timeoutSeconds: 10,
+      parallel: true,
+      update: {
+        mode: "fill-empty",
+        updateItemType: false,
+        updateCitationKey: true
+      }
+    });
+    expect(readSettings(prefs)).toEqual({
+      sourcePriority: ["crossref"],
+      limit: 3,
+      timeoutSeconds: 10,
+      parallel: true,
+      update: {
+        mode: "fill-empty",
+        updateItemType: false,
+        updateCitationKey: true
+      }
+    });
+
+    resetSettings(prefs);
+    expect(readSettings(prefs)).toEqual(defaultSettings);
+
+    // Partial update object fills missing update sub-fields with defaults
+    store.set("extensions.zotero.search-bibtex.searchSettings", JSON.stringify({
+      update: { mode: "fill-empty" }
+    }));
+    expect(readSettings(prefs)).toEqual({
+      ...defaultSettings,
+      update: {
+        mode: "fill-empty",
+        updateItemType: true,
+        updateCitationKey: false
+      }
+    });
+
+    // Invalid present fields must throw explicitly instead of falling back silently
+    const invalidPayloads = [
+      "{",
+      "[]",
+      "123",
+      JSON.stringify({ sourcePriority: [] }),
+      JSON.stringify({ sourcePriority: [123] }),
+      JSON.stringify({ limit: 0 }),
+      JSON.stringify({ limit: 1.5 }),
+      JSON.stringify({ timeoutSeconds: -2 }),
+      JSON.stringify({ parallel: "true" }),
+      JSON.stringify({ update: "bad" }),
+      JSON.stringify({ update: [] }),
+      JSON.stringify({ update: { mode: "replace-all" } }),
+      JSON.stringify({ update: { updateItemType: "yes" } }),
+      JSON.stringify({ update: { updateCitationKey: 1 } })
+    ];
+    for (const payload of invalidPayloads) {
+      store.set("extensions.zotero.search-bibtex.searchSettings", payload);
+      expect(() => readSettings(prefs)).toThrow();
     }
   });
 });

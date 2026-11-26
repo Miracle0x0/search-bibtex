@@ -22,6 +22,28 @@
       <html:span data-l10n-id="search-bibtex-parallel"/>
     </html:label>
   </html:p>
+  <html:fieldset>
+    <html:legend data-l10n-id="search-bibtex-update-settings"/>
+    <html:p>
+      <html:label for="search-bibtex-update-mode" data-l10n-id="search-bibtex-update-mode-label"/>
+      <html:select id="search-bibtex-update-mode" name="updateMode">
+        <html:option value="overwrite" data-l10n-id="search-bibtex-update-mode-overwrite"/>
+        <html:option value="fill-empty" data-l10n-id="search-bibtex-update-mode-fill-empty"/>
+      </html:select>
+    </html:p>
+    <html:p>
+      <html:label>
+        <html:input name="updateItemType" type="checkbox"/>
+        <html:span data-l10n-id="search-bibtex-update-item-type"/>
+      </html:label>
+    </html:p>
+    <html:p>
+      <html:label>
+        <html:input name="updateCitationKey" type="checkbox"/>
+        <html:span data-l10n-id="search-bibtex-update-citation-key"/>
+      </html:label>
+    </html:p>
+  </html:fieldset>
   <html:button type="submit" data-l10n-id="search-bibtex-save"/>
   <html:button type="button" name="defaults" data-l10n-id="search-bibtex-reset"/>
   <html:p id="search-bibtex-settings-status" role="status"/>

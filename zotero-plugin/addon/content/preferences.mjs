@@ -10,7 +10,7 @@ export function initSettings(form, prefs) {
   const element = tag => doc.createElementNS("http://www.w3.org/1999/xhtml", tag);
   const list = form.querySelector("ol");
   const status = form.querySelector('[role="status"]');
-  const { limit, timeout, parallel, defaults } = form.elements;
+  const { limit, timeout, parallel, updateMode, updateItemType, updateCitationKey, defaults } = form.elements;
 
   function clearStatus() {
     status.removeAttribute("data-l10n-id");
@@ -29,6 +29,9 @@ export function initSettings(form, prefs) {
     limit.value = settings.limit;
     timeout.value = settings.timeoutSeconds;
     parallel.checked = settings.parallel;
+    updateMode.value = settings.update.mode;
+    updateItemType.checked = settings.update.updateItemType;
+    updateCitationKey.checked = settings.update.updateCitationKey;
     list.replaceChildren();
     const ordered = new Set([...settings.sourcePriority, ...defaultSettings.sourcePriority]);
     for (const source of ordered) {
@@ -59,6 +62,7 @@ export function initSettings(form, prefs) {
   }
 
   form.addEventListener("input", clearStatus);
+  form.addEventListener("change", clearStatus);
   form.addEventListener("submit", event => {
     event.preventDefault();
     if (!form.checkValidity()) {
@@ -73,7 +77,15 @@ export function initSettings(form, prefs) {
       return;
     }
     saveSettings(prefs, {
-      sourcePriority, limit: limit.valueAsNumber, timeoutSeconds: timeout.valueAsNumber, parallel: parallel.checked
+      sourcePriority,
+      limit: limit.valueAsNumber,
+      timeoutSeconds: timeout.valueAsNumber,
+      parallel: parallel.checked,
+      update: {
+        mode: updateMode.value === "fill-empty" ? "fill-empty" : "overwrite",
+        updateItemType: updateItemType.checked,
+        updateCitationKey: updateCitationKey.checked
+      }
     });
     doc.l10n.setAttributes(status, "search-bibtex-saved");
   });
