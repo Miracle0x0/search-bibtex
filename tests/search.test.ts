@@ -23,12 +23,12 @@ describe("bibliographic source normalization", () => {
         hits: {
           hit: {
             info: {
-              title: "Self-Instruct: Aligning Language Models with Self-Generated Instructions.",
-              authors: { author: [{ text: "Yizhong Wang" }, { text: "Yeganeh Kordi" }] },
-              venue: "ACL",
+              title: "Self-Instruct: Aligning &amp; Models.",
+              authors: { author: [{ text: "Yizhong Wang 0001" }, { text: "Yeganeh Kordi" }] },
+              venue: ["CoRR", "ACL"],
               year: "2023",
               key: "conf/acl/WangKMLSKH23",
-              doi: "10.18653/V1/2023.ACL-LONG.754"
+              doi: ["10.18653/V1/2023.ACL-LONG.754"]
             }
           }
         }
@@ -38,22 +38,28 @@ describe("bibliographic source normalization", () => {
     expect(records[0]).toMatchObject({
       source: "dblp",
       sourceId: "conf/acl/WangKMLSKH23",
-      title: "Self-Instruct: Aligning Language Models with Self-Generated Instructions",
+      title: "Self-Instruct: Aligning & Models",
       authors: ["Yizhong Wang", "Yeganeh Kordi"],
+      venue: "ACL",
+      doi: "10.18653/v1/2023.acl-long.754",
       year: 2023
     });
   });
 
-  it("normalizes arXiv Atom entries", () => {
-    const records = normalizeArxivFeed(`<?xml version="1.0"?><feed><entry><id>http://arxiv.org/abs/2602.06036v1</id><title>DFlash: Block Diffusion for Flash Speculative Decoding</title><published>2026-02-05T18:59:30Z</published><author><name>Jian Chen</name></author></entry></feed>`);
+  it("normalizes arXiv Atom entries with typed title attributes and rejects API error feeds", () => {
+    const records = normalizeArxivFeed(`<?xml version="1.0"?><feed><entry><id>http://arxiv.org/abs/2602.06036v1</id><title type="text">DFlash: Block Diffusion</title><published>2026-02-05T18:59:30Z</published><author><name>Jian Chen</name></author></entry></feed>`);
 
     expect(records[0]).toMatchObject({
       source: "arxiv",
       sourceId: "2602.06036v1",
+      title: "DFlash: Block Diffusion",
       arxivId: "2602.06036v1",
       year: 2026,
       authors: ["Jian Chen"]
     });
+
+    expect(() => normalizeArxivFeed(`<?xml version="1.0"?><feed><entry><id>https://arxiv.org/api/errors#incorrect_id_format</id><title>Error</title><summary>incorrect id format</summary></entry></feed>`)).toThrow("arXiv API error");
+    expect(() => normalizeArxivFeed("<html><body>bad</body></html>")).toThrow("Atom feed");
   });
 });
 
@@ -227,6 +233,89 @@ describe("search aggregation", () => {
       title: "Custom Source Paper"
     });
     expect(response.results[0].bibtex).toBe("@article{CustomSourcePaper2024Custom}");
+  });
+
+  it("surfaces HTTP 202 HTML bot-challenge responses and falls back cleanly when DBLP .bib fails", async () => {
+    const htmlChallenge = "<!doctype html><html><head><title>Making sure you're not a bot!</title></head></html>";
+
+    const response = await searchBibtex(metadata, {
+      fetcher: async (input) => {
+        const url = String(input);
+        if (url.startsWith("https://dblp.org/search/publ/api")) {
+          return jsonResponse({
+            result: {
+              hits: {
+                hit: [{
+                  info: {
+                    title: metadata.title,
+                    authors: { author: [{ text: "Yizhong Wang" }, { text: "Yeganeh Kordi" }] },
+                    venue: "ACL",
+                    year: "2023",
+                    key: "conf/acl/WangKMLSKH23",
+                    doi: metadata.doi
+                  }
+                }]
+              }
+            }
+          });
+        }
+        if (url === "https://dblp.org/rec/conf/acl/WangKMLSKH23.bib") {
+          return new Response(htmlChallenge, { status: 202, headers: { "content-type": "text/html; charset=utf-8" } });
+        }
+        if (url.startsWith("https://doi.org/")) {
+          return new Response(htmlChallenge, { status: 200, headers: { "content-type": "text/html" } });
+        }
+        if (url.startsWith("https://api.openalex.org/works")) {
+          return jsonResponse({
+            results: [{
+              id: "https://openalex.org/W123",
+              title: metadata.title,
+              doi: `https://doi.org/${metadata.doi}`,
+              publication_year: 2023
+            }]
+          });
+        }
+        throw new Error(`Unexpected URL ${url}`);
+      },
+      preferences: {
+        sourcePriority: ["dblp", "openalex"],
+        limit: 2
+      }
+    });
+
+    expect(response.results).toHaveLength(2);
+    expect(response.results[0].source).toBe("dblp");
+    expect(response.results[0].bibtex).toContain("@misc{");
+    expect(response.results[1].doi).toBe(metadata.doi);
+    expect(response.sourceErrors.some((err) => err.source === "dblp" && err.status === 202 && err.message.includes("HTML"))).toBe(true);
+    expect(response.sourceErrors.some((err) => err.source === "openalex" && err.message.includes("HTML"))).toBe(true);
+  });
+
+  it("rejects HTML challenge on DBLP search API and does not fabricate BibTeX for the doi source", async () => {
+    const response = await searchBibtex(metadata, {
+      fetcher: async (input) => {
+        const url = String(input);
+        if (url.startsWith("https://dblp.org/search/publ/api")) {
+          return new Response("<!doctype html><html><body>challenge</body></html>", {
+            status: 202,
+            headers: { "content-type": "text/html; charset=utf-8" }
+          });
+        }
+        if (url.startsWith("https://doi.org/")) {
+          return new Response("<html>not bibtex</html>", { status: 200, headers: { "content-type": "text/html" } });
+        }
+        throw new Error(`Unexpected URL ${url}`);
+      },
+      preferences: {
+        sourcePriority: ["dblp", "doi"],
+        limit: 2
+      }
+    });
+
+    expect(response.results).toEqual([]);
+    expect(response.sourceErrors).toHaveLength(2);
+    expect(response.sourceErrors[0]).toMatchObject({ source: "dblp", status: 202 });
+    expect(response.sourceErrors[1]).toMatchObject({ source: "doi" });
   });
 });
 

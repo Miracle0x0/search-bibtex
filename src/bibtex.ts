@@ -1,7 +1,7 @@
 import type { FetchLike, FetchRequestOptions } from "./http.js";
-import { fetchText } from "./http.js";
+import { fetchText, HttpRequestError, toSourceError } from "./http.js";
 import { normalizeWhitespace, stripArxivVersion } from "./queries.js";
-import type { SearchResult } from "./types.js";
+import type { SearchResult, SearchSourceError } from "./types.js";
 
 export interface BibtexRecord {
   source: SearchResult["source"];
@@ -13,6 +13,11 @@ export interface BibtexRecord {
   arxivId?: string;
   venue?: string;
   url?: string;
+}
+
+export interface BibtexFetchOutcome {
+  bibtex: string;
+  warnings: SearchSourceError[];
 }
 
 export async function fetchBibtexForRecord(
@@ -31,14 +36,67 @@ export async function fetchBibtexForRecord(
   return generateBibtex(record);
 }
 
+export async function fetchBibtexForRecordWithFallback(
+  record: BibtexRecord,
+  fetcher: FetchLike,
+  options: FetchRequestOptions = {}
+): Promise<BibtexFetchOutcome> {
+  if (options.signal?.aborted) {
+    throw options.signal.reason ?? new Error("Aborted");
+  }
+
+  if (record.source === "doi") {
+    if (!record.doi) {
+      throw new Error(`DOI source record "${record.title}" is missing a DOI.`);
+    }
+    return {
+      bibtex: await fetchDoiBibtex(record.doi, fetcher, options),
+      warnings: []
+    };
+  }
+
+  const warnings: SearchSourceError[] = [];
+
+  if (record.source === "dblp" && record.sourceId) {
+    try {
+      return {
+        bibtex: await fetchDblpBibtex(record.sourceId, fetcher, options),
+        warnings
+      };
+    } catch (error) {
+      rethrowIfAborted(error, options.signal);
+      warnings.push(toSourceError("dblp", record.title, error));
+    }
+  }
+
+  if (record.doi) {
+    try {
+      return {
+        bibtex: await fetchDoiBibtex(record.doi, fetcher, options),
+        warnings
+      };
+    } catch (error) {
+      rethrowIfAborted(error, options.signal);
+      warnings.push(toSourceError(record.source, record.title, error));
+    }
+  }
+
+  return {
+    bibtex: generateBibtex(record),
+    warnings
+  };
+}
+
 export async function fetchDoiBibtex(
   doi: string,
   fetcher: FetchLike,
   options: FetchRequestOptions = {}
 ): Promise<string> {
   const normalizedDoi = normalizeDoi(doi);
-  return normalizeBibtex(
-    await fetchText(fetcher, `https://doi.org/${encodeURIComponent(normalizedDoi)}`, "application/x-bibtex", options)
+  const url = `https://doi.org/${encodeURIComponent(normalizedDoi)}`;
+  return validateFetchedBibtex(
+    await fetchText(fetcher, url, "application/x-bibtex", options),
+    url
   );
 }
 
@@ -48,9 +106,37 @@ export async function fetchDblpBibtex(
   options: FetchRequestOptions = {}
 ): Promise<string> {
   const key = sourceId.replace(/^https:\/\/dblp\.org\/rec\//, "").replace(/\.bib$/i, "");
-  return normalizeBibtex(
-    await fetchText(fetcher, `https://dblp.org/rec/${key}.bib`, "application/x-bibtex", options)
+  const url = `https://dblp.org/rec/${key}.bib`;
+  return validateFetchedBibtex(
+    await fetchText(fetcher, url, "application/x-bibtex", options),
+    url
   );
+}
+
+export function validateFetchedBibtex(raw: string, url: string, status?: number): string {
+  const normalized = normalizeBibtex(raw);
+  if (!normalized) {
+    throw new HttpRequestError(`Empty BibTeX response from ${url}`, url, status);
+  }
+  if (normalized.startsWith("<")) {
+    throw new HttpRequestError(`Expected BibTeX but received HTML/XML from ${url}`, url, status);
+  }
+  if (normalized.startsWith("{") || normalized.startsWith("[")) {
+    throw new HttpRequestError(`Expected BibTeX but received JSON from ${url}`, url, status);
+  }
+  if (!/@[A-Za-z][A-Za-z0-9_-]*\s*[({]/.test(normalized) && !normalized.startsWith("%")) {
+    throw new HttpRequestError(`Response from ${url} is not valid BibTeX`, url, status);
+  }
+  return normalized;
+}
+
+function rethrowIfAborted(error: unknown, signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw error;
+  }
+  if (error instanceof Error && (error.name === "AbortError" || error.name === "SearchTimeoutError")) {
+    throw error;
+  }
 }
 
 export function generateBibtex(record: BibtexRecord): string {
@@ -100,10 +186,14 @@ export function formatBibtexText(value: string): string {
 
   const lines = [`@${parsed.entryType}{${parsed.citationKey},`];
   for (const [name, fieldValue] of parsed.fields) {
-    lines.push(`  ${name} = ${fieldValue},`);
+    lines.push(`  ${name} = ${normalizeFieldSpacing(fieldValue)},`);
   }
   lines.push("}");
   return lines.join("\n");
+}
+
+function normalizeFieldSpacing(value: string): string {
+  return value.replace(/\s*\n+\s*/g, " ").trim();
 }
 
 function citationKey(record: BibtexRecord): string {
@@ -123,8 +213,13 @@ function parseBibtexLikeText(value: string): { entryType: string; citationKey?: 
     return undefined;
   }
 
+  const entryEnd = findFirstEntryEnd(value, header[0].length, header[2]);
+  if (entryEnd !== value.length - 1) {
+    return undefined;
+  }
+
   const entryType = header[1];
-  const body = value.slice(header[0].length, value.length - 1);
+  const body = value.slice(header[0].length, entryEnd);
   const separatorIndex = findTopLevelComma(body);
   const head = separatorIndex === -1 ? body.trim() : body.slice(0, separatorIndex).trim();
   const citationKey = head || undefined;
@@ -134,6 +229,48 @@ function parseBibtexLikeText(value: string): { entryType: string; citationKey?: 
     citationKey,
     fields: parseBibtexFieldPairs(fieldText)
   };
+}
+
+function findFirstEntryEnd(value: string, startIndex: number, openDelimiter: string): number {
+  const closeDelimiter = openDelimiter === "{" ? "}" : ")";
+  let depth = 1;
+  let inQuote = false;
+  let escaped = false;
+
+  for (let index = startIndex; index < value.length; index += 1) {
+    const char = value[index];
+    if (inQuote) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (char === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (char === "\"") {
+        inQuote = false;
+      }
+      continue;
+    }
+
+    if (char === "\"") {
+      inQuote = true;
+      continue;
+    }
+    if (char === openDelimiter) {
+      depth += 1;
+      continue;
+    }
+    if (char === closeDelimiter) {
+      depth -= 1;
+      if (depth === 0) {
+        return index;
+      }
+    }
+  }
+
+  return -1;
 }
 
 function parseBibtexFieldPairs(text: string): Array<[string, string]> {

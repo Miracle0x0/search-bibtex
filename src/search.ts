@@ -1,12 +1,12 @@
 import { XMLParser } from "fast-xml-parser";
 
-import { fetchBibtexForRecord } from "./bibtex.js";
+import { fetchBibtexForRecordWithFallback, normalizeDoi, type BibtexFetchOutcome } from "./bibtex.js";
 import type { CustomSourceConfig } from "./config.js";
 import { defaultSearchPreferences, defaultSearchTimeoutMs } from "./defaults.js";
 import { createCustomSearchSource } from "./custom-source.js";
 import type { FetchLike } from "./http.js";
 import { fetchJson, fetchText, toSourceError } from "./http.js";
-import { generateSearchQueries, normalizeWhitespace, stripArxivVersion } from "./queries.js";
+import { extractArxivId, generateSearchQueries, normalizeWhitespace, stripArxivVersion } from "./queries.js";
 import { type BibliographicCandidate, rankBibliographicCandidates } from "./ranking.js";
 import type { SearchSource, SearchSourceRegistry, SourceSearchContext } from "./source.js";
 import type {
@@ -117,7 +117,8 @@ export async function searchBibtex(
     if (!timedOut) {
       for (const candidate of ranked) {
         try {
-          const bibtex = await fetchBibtexForCandidate(candidate, sourceRegistry, fetcher, { signal: timeout.signal });
+          const { bibtex, warnings } = await fetchBibtexForCandidate(candidate, sourceRegistry, fetcher, { signal: timeout.signal });
+          sourceErrors.push(...warnings);
           results.push({ ...candidate, bibtex });
           if (results.length >= preferences.limit) {
             break;
@@ -229,15 +230,16 @@ async function searchBibtexParallel(
   const candidates = candidatesBySource.flatMap((value) => value ?? []);
   const ranked = rankBibliographicCandidates(metadata, candidates, preferences).slice(0, preferences.limit * 2);
   const resultsByIndex: Array<SearchResult | undefined> = new Array(ranked.length);
-  const bibtexErrorsByIndex: Array<SearchSourceError | undefined> = new Array(ranked.length);
+  const bibtexErrorsByIndex: Array<SearchSourceError[]> = Array.from({ length: ranked.length }, () => []);
 
   await Promise.all(ranked.map(async (candidate, index) => {
     const timeout = createSearchTimeoutController(timeoutMs);
     try {
-      const bibtex = await fetchBibtexForCandidate(candidate, sourceRegistry, fetcher, { signal: timeout.signal });
+      const { bibtex, warnings } = await fetchBibtexForCandidate(candidate, sourceRegistry, fetcher, { signal: timeout.signal });
+      bibtexErrorsByIndex[index].push(...warnings);
       resultsByIndex[index] = { ...candidate, bibtex };
     } catch (error) {
-      bibtexErrorsByIndex[index] = toSourceError(candidate.source, candidate.title, error);
+      bibtexErrorsByIndex[index].push(toSourceError(candidate.source, candidate.title, error));
     } finally {
       timeout.cleanup();
     }
@@ -249,7 +251,7 @@ async function searchBibtexParallel(
     results: resultsByIndex.filter((result): result is SearchResult => result !== undefined).slice(0, preferences.limit),
     sourceErrors: [
       ...sourceErrorsBySource.filter((error): error is SearchSourceError => error !== undefined),
-      ...bibtexErrorsByIndex.filter((error): error is SearchSourceError => error !== undefined)
+      ...bibtexErrorsByIndex.flat()
     ]
   };
 }
@@ -293,12 +295,15 @@ async function fetchBibtexForCandidate(
   sourceRegistry: SearchSourceRegistry,
   fetcher: FetchLike,
   options: { signal?: AbortSignal }
-): Promise<string> {
+): Promise<BibtexFetchOutcome> {
   const registeredSource = sourceRegistry.get(candidate.source);
   if (registeredSource?.fetchBibtex) {
-    return registeredSource.fetchBibtex(candidate, { fetcher, signal: options.signal });
+    return {
+      bibtex: await registeredSource.fetchBibtex(candidate, { fetcher, signal: options.signal }),
+      warnings: []
+    };
   }
-  return fetchBibtexForRecord(candidate, fetcher, options);
+  return fetchBibtexForRecordWithFallback(candidate, fetcher, options);
 }
 
 function assertRegisteredSources(sourcePriority: PaperSource[], sourceRegistry: SearchSourceRegistry): void {
@@ -318,7 +323,7 @@ const builtinSearchSources: SearchSource[] = [
 ];
 
 async function searchDblp(context: SourceSearchContext): Promise<BibliographicCandidate[]> {
-  const query = context.metadata.doi ? `doi:${context.metadata.doi}` : context.metadata.title ?? context.queries[0].value;
+  const query = context.metadata.title ?? context.metadata.doi ?? context.queries[0].value;
   const url = new URL("https://dblp.org/search/publ/api");
   url.searchParams.set("q", query);
   url.searchParams.set("format", "json");
@@ -329,18 +334,28 @@ async function searchDblp(context: SourceSearchContext): Promise<BibliographicCa
 }
 
 export function normalizeDblpHits(response: DblpSearchResponse): BibliographicCandidate[] {
-  return toArray(response.result?.hits?.hit).map((hit) => {
+  if (!isObject(response)) {
+    throw new Error("DBLP search returned an unexpected non-object response.");
+  }
+  return toArray(response.result?.hits?.hit).flatMap((hit) => {
+    if (!isObject(hit) || !isObject(hit.info)) {
+      return [];
+    }
     const info = hit.info;
-    return {
+    const doiRaw = firstStringValue(info.doi);
+    const doi = doiRaw ? normalizeDoi(doiRaw) : undefined;
+    const arxivId = extractDblpArxivId(info);
+    return [{
       source: "dblp" as const,
-      sourceId: info.key,
-      title: cleanResultTitle(info.title),
+      sourceId: optionalString(info.key),
+      title: cleanResultTitle(extractTextValue(info.title)),
       authors: normalizeDblpAuthors(info.authors?.author),
       year: parseYear(info.year),
-      doi: optionalString(info.doi),
-      venue: optionalString(info.venue),
-      url: optionalString(info.url)
-    };
+      doi,
+      arxivId,
+      venue: normalizeDblpVenue(info.venue),
+      url: firstStringValue(info.url)
+    }];
   }).filter(hasTitle);
 }
 
@@ -351,7 +366,8 @@ async function searchArxiv(context: SourceSearchContext): Promise<BibliographicC
   if (arxivId) {
     url.searchParams.set("id_list", arxivId);
   } else if (context.metadata.title) {
-    url.searchParams.set("search_query", `ti:"${context.metadata.title}"`);
+    const safeTitle = context.metadata.title.replace(/["\\]/g, " ");
+    url.searchParams.set("search_query", `ti:"${normalizeWhitespace(safeTitle)}"`);
     url.searchParams.set("max_results", String(context.limit));
   } else {
     return [];
@@ -363,20 +379,37 @@ async function searchArxiv(context: SourceSearchContext): Promise<BibliographicC
 
 export function normalizeArxivFeed(xml: string): BibliographicCandidate[] {
   const parsed = xmlParser.parse(xml) as ArxivFeedResponse;
-  return toArray(parsed.feed?.entry).map((entry) => {
-    const arxivId = arxivIdFromUrl(entry.id);
-    const publishedYear = typeof entry.published === "string" ? Number.parseInt(entry.published.slice(0, 4), 10) : undefined;
-    return {
+  if (!isRecord(parsed) || !isRecord(parsed.feed)) {
+    throw new Error("arXiv query did not return a valid Atom feed.");
+  }
+  const entries = toArray(parsed.feed.entry);
+  for (const entry of entries) {
+    if (!isRecord(entry)) continue;
+    const entryId = extractTextValue(entry.id);
+    const entryTitle = cleanResultTitle(extractTextValue(entry.title));
+    if (entryId.includes("/api/errors") || (entryTitle === "Error" && !arxivIdFromUrl(entryId))) {
+      const detail = extractTextValue(entry.summary) || "arXiv API error";
+      throw new Error(`arXiv API error: ${detail}`);
+    }
+  }
+  return entries.flatMap((entry) => {
+    if (!isRecord(entry)) return [];
+    const entryId = extractTextValue(entry.id);
+    const arxivId = arxivIdFromUrl(entryId);
+    const published = extractTextValue(entry.published);
+    const publishedYear = published ? Number.parseInt(published.slice(0, 4), 10) : undefined;
+    const doiRaw = optionalString(extractTextValue(entry.doi));
+    return [{
       source: "arxiv" as const,
       sourceId: arxivId,
-      title: cleanResultTitle(stringValue(entry.title)),
-      authors: toArray(entry.author).map((author) => stringValue(author.name)).filter(Boolean),
+      title: cleanResultTitle(extractTextValue(entry.title)),
+      authors: toArray(entry.author).map((author) => extractTextValue(isRecord(author) ? author.name : author)).filter(Boolean),
       year: Number.isFinite(publishedYear) ? publishedYear : undefined,
-      doi: optionalString(entry.doi),
+      doi: doiRaw ? normalizeDoi(doiRaw) : undefined,
       arxivId,
       venue: "arXiv",
-      url: typeof entry.id === "string" ? entry.id.replace("http://", "https://") : undefined
-    };
+      url: entryId ? entryId.replace("http://", "https://") : undefined
+    }];
   }).filter(hasTitle);
 }
 
@@ -384,6 +417,9 @@ async function searchCrossref(context: SourceSearchContext): Promise<Bibliograph
   if (context.metadata.doi) {
     const url = `https://api.crossref.org/works/${encodeURIComponent(context.metadata.doi)}`;
     const response = await fetchJson<CrossrefSingleResponse>(context.fetcher, url, { signal: context.signal });
+    if (!isRecord(response) || !isRecord(response.message)) {
+      throw new Error("Crossref returned an unexpected work response.");
+    }
     return [normalizeCrossrefItem(response.message)].filter(hasTitle);
   }
 
@@ -395,17 +431,21 @@ async function searchCrossref(context: SourceSearchContext): Promise<Bibliograph
   url.searchParams.set("query.title", context.metadata.title);
   url.searchParams.set("rows", String(context.limit));
   const response = await fetchJson<CrossrefSearchResponse>(context.fetcher, url.toString(), { signal: context.signal });
+  if (!isObject(response)) {
+    throw new Error("Crossref returned an unexpected search response.");
+  }
   return toArray(response.message?.items).map(normalizeCrossrefItem).filter(hasTitle);
 }
 
 function normalizeCrossrefItem(item: CrossrefItem): BibliographicCandidate {
+  const doi = optionalString(item.DOI);
   return {
     source: "crossref",
-    sourceId: item.DOI,
+    sourceId: doi,
     title: cleanResultTitle(stringValue(item.title?.[0])),
     authors: toArray(item.author).map((author) => normalizeWhitespace(`${author.given ?? ""} ${author.family ?? ""}`)).filter(Boolean),
     year: parseYear(item.issued?.["date-parts"]?.[0]?.[0]),
-    doi: optionalString(item.DOI),
+    doi: doi ? normalizeDoi(doi) : undefined,
     venue: optionalString(item["container-title"]?.[0]),
     url: optionalString(item.URL)
   };
@@ -423,16 +463,22 @@ async function searchOpenAlex(context: SourceSearchContext): Promise<Bibliograph
   url.searchParams.set("per-page", String(context.limit));
 
   const response = await fetchJson<OpenAlexSearchResponse>(context.fetcher, url.toString(), { signal: context.signal });
-  return toArray(response.results).map((item) => ({
-    source: "openalex" as const,
-    sourceId: item.id,
-    title: cleanResultTitle(item.title),
-    authors: toArray(item.authorships).map((authorship) => stringValue(authorship.author?.display_name)).filter(Boolean),
-    year: parseYear(item.publication_year),
-    doi: optionalString(item.doi),
-    venue: optionalString(item.primary_location?.source?.display_name),
-    url: optionalString(item.id)
-  })).filter(hasTitle);
+  if (!isObject(response)) {
+    throw new Error("OpenAlex returned an unexpected search response.");
+  }
+  return toArray(response.results).map((item) => {
+    const rawDoi = optionalString(item.doi);
+    return {
+      source: "openalex" as const,
+      sourceId: item.id,
+      title: cleanResultTitle(item.title),
+      authors: toArray(item.authorships).map((authorship) => stringValue(authorship.author?.display_name)).filter(Boolean),
+      year: parseYear(item.publication_year),
+      doi: rawDoi ? normalizeDoi(rawDoi) : undefined,
+      venue: optionalString(item.primary_location?.source?.display_name),
+      url: optionalString(item.id)
+    };
+  }).filter(hasTitle);
 }
 
 async function searchSemanticScholar(context: SourceSearchContext): Promise<BibliographicCandidate[]> {
@@ -441,6 +487,9 @@ async function searchSemanticScholar(context: SourceSearchContext): Promise<Bibl
     const url = new URL(`https://api.semanticscholar.org/graph/v1/paper/${encodeURIComponent(id)}`);
     url.searchParams.set("fields", "title,authors,year,venue,externalIds,url");
     const item = await fetchJson<SemanticScholarItem>(context.fetcher, url.toString(), { signal: context.signal });
+    if (!isRecord(item)) {
+      throw new Error("Semantic Scholar returned an unexpected paper response.");
+    }
     return [normalizeSemanticScholarItem(item)].filter(hasTitle);
   }
 
@@ -453,6 +502,9 @@ async function searchSemanticScholar(context: SourceSearchContext): Promise<Bibl
   url.searchParams.set("limit", String(context.limit));
   url.searchParams.set("fields", "title,authors,year,venue,externalIds,url");
   const response = await fetchJson<SemanticScholarSearchResponse>(context.fetcher, url.toString(), { signal: context.signal });
+  if (!isObject(response)) {
+    throw new Error("Semantic Scholar returned an unexpected search response.");
+  }
   return toArray(response.data).map(normalizeSemanticScholarItem).filter(hasTitle);
 }
 
@@ -495,7 +547,51 @@ class SearchTimeoutError extends Error {
 }
 
 function cleanResultTitle(value: string | undefined): string {
-  return normalizeWhitespace((value ?? "").replace(/<[^>]+>/g, " ")).replace(/[.]+$/, "");
+  return normalizeWhitespace(decodeHtmlEntities(value ?? "").replace(/<[^>]+>/g, " ")).replace(/[.]+$/, "");
+}
+
+function decodeHtmlEntities(value: string): string {
+  return value.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g, (_match, entity: string) => {
+    switch (entity.toLowerCase()) {
+      case "amp": return "&";
+      case "lt": return "<";
+      case "gt": return ">";
+      case "quot": return "\"";
+      case "apos": return "'";
+      default: {
+        const code = entity.startsWith("#x") || entity.startsWith("#X")
+          ? Number.parseInt(entity.slice(2), 16)
+          : Number.parseInt(entity.slice(1), 10);
+        return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : _match;
+      }
+    }
+  });
+}
+
+function isObject(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return isObject(value);
+}
+
+function extractTextValue(value: unknown): string {
+  if (typeof value === "string") {
+    return normalizeWhitespace(value);
+  }
+  if (isRecord(value) && typeof value["#text"] === "string") {
+    return normalizeWhitespace(value["#text"]);
+  }
+  return "";
+}
+
+function firstStringValue(value: unknown): string | undefined {
+  for (const item of toArray(value)) {
+    const text = optionalString(item);
+    if (text) return text;
+  }
+  return undefined;
 }
 
 function hasTitle(candidate: BibliographicCandidate): candidate is BibliographicCandidate {
@@ -510,7 +606,30 @@ function arxivIdFromUrl(value: unknown): string | undefined {
 }
 
 function normalizeDblpAuthors(value: DblpAuthor[] | DblpAuthor | string | undefined): string[] {
-  return toArray(value).map((author) => typeof author === "string" ? author : author.text).filter(Boolean);
+  return toArray(value)
+    .map((author) => cleanDblpAuthor(typeof author === "string" ? author : author?.text))
+    .filter(Boolean);
+}
+
+function cleanDblpAuthor(value: string | undefined): string {
+  return normalizeWhitespace(decodeHtmlEntities(value ?? "")).replace(/\s+\d{4}$/, "");
+}
+
+function normalizeDblpVenue(value: string[] | string | undefined): string | undefined {
+  const venues = toArray(value).map(optionalString).filter((v): v is string => Boolean(v));
+  if (venues.length === 0) return undefined;
+  return venues.find((v) => !/^corr$/i.test(v)) ?? venues[0];
+}
+
+function extractDblpArxivId(info: DblpHit["info"]): string | undefined {
+  for (const candidate of [info.volume, ...toArray(info.ee), ...toArray(info.url)]) {
+    if (typeof candidate !== "string") continue;
+    if (/arxiv/i.test(candidate) || /^abs\//i.test(candidate)) {
+      const id = extractArxivId(candidate);
+      if (id) return id;
+    }
+  }
+  return undefined;
 }
 
 function parseYear(value: unknown): number | undefined {
@@ -543,15 +662,17 @@ interface DblpSearchResponse {
 
 interface DblpHit {
   info: {
-    title?: string;
+    title?: string | { "#text"?: string };
     authors?: {
       author?: DblpAuthor[] | DblpAuthor | string;
     };
-    venue?: string;
+    venue?: string[] | string;
+    volume?: string;
     year?: string;
-    url?: string;
+    url?: string[] | string;
+    ee?: string[] | string;
     key?: string;
-    doi?: string;
+    doi?: string[] | string;
   };
 }
 
@@ -566,11 +687,12 @@ interface ArxivFeedResponse {
 }
 
 interface ArxivEntry {
-  id?: string;
-  title?: string;
-  published?: string;
-  doi?: string;
-  author?: { name?: string }[] | { name?: string };
+  id?: string | { "#text"?: string };
+  title?: string | { "#text"?: string };
+  summary?: string | { "#text"?: string };
+  published?: string | { "#text"?: string };
+  doi?: string | { "#text"?: string };
+  author?: { name?: string | { "#text"?: string } }[] | { name?: string | { "#text"?: string } };
 }
 
 interface CrossrefSearchResponse {

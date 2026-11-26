@@ -1,7 +1,7 @@
 import {
   fetchDoiBibtex,
   generateBibtex,
-  normalizeBibtex,
+  validateFetchedBibtex,
   type BibtexRecord
 } from "./bibtex.js";
 import type { CustomSourceConfig, CustomSourceFieldMap } from "./config.js";
@@ -23,7 +23,10 @@ export function createCustomSearchSource(config: CustomSourceConfig): SearchSour
           return fetchDoiBibtex(record.doi, context.fetcher, { signal: context.signal });
         case "url": {
           const url = renderRecordTemplate(config.bibtex.urlTemplate, record, config.name);
-          return normalizeBibtex(await fetchText(context.fetcher, url, config.bibtex.accept, { signal: context.signal }));
+          return validateFetchedBibtex(
+            await fetchText(context.fetcher, url, config.bibtex.accept, { signal: context.signal }),
+            url
+          );
         }
         case "generate":
           return generateBibtex(record);
