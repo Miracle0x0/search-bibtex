@@ -2,7 +2,8 @@
 
 ## 0.1.0
 
-- Initial standalone CLI for extracting paper PDF metadata, searching public bibliography sources, and selecting BibTeX.
-- Added DBLP, arXiv, Crossref, OpenAlex, DOI content negotiation, and Semantic Scholar sources.
-- Added `config.toml`, custom HTTP JSON sources, interactive selection, title search, and existing `.bib` update support.
-- Added multi-platform binary builds.
+- Initial unified release for both the standalone CLI and Zotero 8–10 plugin (`0.1.0`).
+- Added PDF metadata extraction, title search, and key-preserving `.bib` file updates (`update`) with built-in DBLP, arXiv, Crossref, OpenAlex, DOI content negotiation, and Semantic Scholar sources.
+- Added `config.toml`, custom HTTP JSON sources, and an interactive terminal selector with live filtering and BibTeX preview.
+- Added the Zotero add-on (`search-bibtex.xpi`) with ranked candidate selection, field-level item diff preview, transactional item updates with conflict checks and conditional undo, and a preferences pane.
+- Added multi-platform CLI binary builds and version-tag (`v*`) triggered GitHub Release packaging for both CLI archives and the Zotero `.xpi`.
