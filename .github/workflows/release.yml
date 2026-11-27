@@ -243,13 +243,12 @@ jobs:
 
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release edit "$tag" \
-              --target "$tag" \
               --title "$tag" \
               "$release_flag"
             gh release upload "$tag" release-artifacts/* --clobber
           else
             gh release create "$tag" release-artifacts/* \
-              --target "$tag" \
+              --verify-tag \
               --title "$tag" \
               --generate-notes \
               "$release_flag"
