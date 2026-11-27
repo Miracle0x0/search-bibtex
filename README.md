@@ -25,7 +25,7 @@ Language: [中文](#中文) | [English](#english)
 
 #### 方式一：下载预构建二进制
 
-仓库的 GitHub Releases（`main-latest`）提供各平台压缩包，解压后即可运行。如果你是从源码构建的，产物同样位于 `dist-bin/` 下：
+仓库的各版本 GitHub Releases（`v*` 标签触发构建）提供各平台 CLI 压缩包与 Zotero 插件安装包（`search-bibtex.xpi`），下载解压即可运行。如果你是从源码构建的，CLI 产物位于 `dist-bin/` 下：
 
 ```text
 dist-bin/<platform-arch>/search-bibtex
@@ -196,7 +196,7 @@ The project ships two clients backed by the same search engine, neither of which
 
 #### Option 1: Standalone CLI Binary
 
-Prebuilt archives are published under GitHub Releases (`main-latest`). If you build from source, binaries are placed under `dist-bin/`:
+Prebuilt CLI archives and the Zotero add-on (`search-bibtex.xpi`) are published under versioned GitHub Releases (`v*` tags). If you build the CLI from source, binaries are placed under `dist-bin/`:
 
 ```text
 dist-bin/<platform-arch>/search-bibtex

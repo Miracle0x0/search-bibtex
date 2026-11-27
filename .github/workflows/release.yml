@@ -1,44 +1,119 @@
 name: release
 
 on:
-  workflow_run:
-    workflows:
-      - build-binaries
-    types:
-      - completed
-    branches:
-      - main
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing version tag to build and publish (e.g. v0.1.0)"
+        required: true
+        type: string
 
 permissions:
-  actions: read
   contents: write
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
 
 concurrency:
-  group: release-main
-  cancel-in-progress: true
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
-  publish:
-    name: publish release
+  verify:
+    name: verify release tag
     runs-on: ubuntu-latest
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
-    env:
-      GH_TOKEN: ${{ github.token }}
-      RUN_ID: ${{ github.event.workflow_run.id }}
-      RUN_SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ env.RELEASE_TAG }}
 
-      - name: Download build artifacts
-        run: gh run download "$RUN_ID" -n "search-bibtex-binaries-$RUN_SHA" -D release-input
+      - name: Validate tag and version alignment
+        run: |
+          set -euo pipefail
 
-      - name: Package binary release assets
+          tag="$RELEASE_TAG"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            echo "Invalid release tag format: $tag" >&2
+            exit 1
+          fi
+
+          expected_version="${tag#v}"
+          node -e '
+            const fs = require("node:fs");
+            const expected = process.argv[1];
+            const cliVersion = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+            const pluginVersion = JSON.parse(fs.readFileSync("zotero-plugin/package.json", "utf8")).version;
+            if (cliVersion !== expected || pluginVersion !== expected) {
+              console.error(`Version mismatch for ${expected}: package.json=${cliVersion}, zotero-plugin/package.json=${pluginVersion}`);
+              process.exit(1);
+            }
+            console.log(`Verified unified version ${expected}`);
+          ' "$expected_version"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Build CLI and verify --version
+        run: |
+          set -euo pipefail
+          pnpm build
+          actual_version="$(node dist/main.js --version | tr -d '[:space:]')"
+          expected_version="${RELEASE_TAG#v}"
+          if [ "$actual_version" != "$expected_version" ]; then
+            echo "CLI --version mismatch: expected $expected_version, got $actual_version" >&2
+            exit 1
+          fi
+
+  build-cli:
+    name: build CLI binaries
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build multi-platform binaries
+        run: pnpm build:binaries
+
+      - name: Package binary archives
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -46,13 +121,7 @@ jobs:
           release_dir="release-artifacts"
           mkdir -p "$release_dir"
 
-          dist_bin_root="$(find release-input -type d -name dist-bin -print -quit)"
-          if [ -z "$dist_bin_root" ]; then
-            echo "dist-bin directory was not found in the downloaded build artifact." >&2
-            exit 1
-          fi
-
-          for binary_dir in "$dist_bin_root"/*; do
+          for binary_dir in dist-bin/*; do
             [ -d "$binary_dir" ] || continue
             platform="$(basename "$binary_dir")"
             archive="$release_dir/search-bibtex-${platform}.tar.gz"
@@ -61,26 +130,127 @@ jobs:
 
           ls -1 "$release_dir"
 
-      - name: Publish release
+      - name: Upload CLI release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: search-bibtex-cli-${{ env.RELEASE_TAG }}
+          path: release-artifacts/*.tar.gz
+          if-no-files-found: error
+
+  build-zotero-plugin:
+    name: build Zotero plugin
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Check out pinned zotero-plugin-scaffold
+        uses: actions/checkout@v6
+        with:
+          repository: zotero-plugin-dev/zotero-plugin-scaffold
+          ref: cf6ac2ee3a67a6bf9a0cc7d1b620de8d2b75eda8
+          path: refs/zotero-plugin-scaffold
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          pnpm --dir refs/zotero-plugin-scaffold install --frozen-lockfile
+
+      - name: Build Zotero plugin XPI
+        run: |
+          set -euo pipefail
+          pnpm --dir refs/zotero-plugin-scaffold run build:tsdown
+          pnpm --dir zotero-plugin run build
+
+          test -f zotero-plugin/.scaffold/build/search-bibtex.xpi
+          expected_version="${RELEASE_TAG#v}"
+          node -e '
+            const fs = require("node:fs");
+            const expected = process.argv[1];
+            const manifest = JSON.parse(fs.readFileSync("zotero-plugin/.scaffold/build/addon/manifest.json", "utf8"));
+            if (manifest.version !== expected) {
+              console.error(`Manifest version mismatch: expected ${expected}, got ${manifest.version}`);
+              process.exit(1);
+            }
+            console.log(`Verified XPI manifest version ${manifest.version}`);
+          ' "$expected_version"
+
+      - name: Upload Zotero XPI artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: search-bibtex-xpi-${{ env.RELEASE_TAG }}
+          path: zotero-plugin/.scaffold/build/search-bibtex.xpi
+          if-no-files-found: error
+
+  publish:
+    name: publish release
+    runs-on: ubuntu-latest
+    needs:
+      - build-cli
+      - build-zotero-plugin
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Download CLI artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: search-bibtex-cli-${{ env.RELEASE_TAG }}
+          path: release-artifacts
+
+      - name: Download Zotero XPI artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: search-bibtex-xpi-${{ env.RELEASE_TAG }}
+          path: release-artifacts
+
+      - name: Generate checksums
+        run: |
+          set -euo pipefail
+          cd release-artifacts
+          sha256sum search-bibtex-*.tar.gz search-bibtex.xpi > SHA256SUMS.txt
+          ls -lh
+
+      - name: Publish GitHub Release
         run: |
           set -euo pipefail
 
-          release_tag="main-latest"
-          release_title="Latest main"
-          release_notes="Automated release for main branch commit ${RUN_SHA}."
-
-          if gh release view "$release_tag" >/dev/null 2>&1; then
-            gh release edit "$release_tag" \
-              --target "$RUN_SHA" \
-              --title "$release_title" \
-              --notes "$release_notes" \
-              --latest
+          tag="$RELEASE_TAG"
+          if [[ "$tag" == *-* ]]; then
+            release_flag="--prerelease"
           else
-            gh release create "$release_tag" \
-              --target "$RUN_SHA" \
-              --title "$release_title" \
-              --notes "$release_notes" \
-              --latest
+            release_flag="--latest"
           fi
 
-          gh release upload "$release_tag" release-artifacts/*.tar.gz --clobber
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" \
+              --target "$tag" \
+              --title "$tag" \
+              "$release_flag"
+            gh release upload "$tag" release-artifacts/* --clobber
+          else
+            gh release create "$tag" release-artifacts/* \
+              --target "$tag" \
+              --title "$tag" \
+              --generate-notes \
+              "$release_flag"
+          fi

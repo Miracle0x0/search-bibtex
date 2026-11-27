@@ -1,6 +1,6 @@
 # Releasing
 
-The GitHub Actions release workflow packages CLI binaries from `dist-bin/<platform-arch>/` and publishes them to the `main-latest` release. The Zotero plugin tracks its own version in `zotero-plugin/package.json` and is packaged separately as an `.xpi` (see the [plugin build guide](zotero-plugin/README.md#build-from-source)).
+The GitHub Actions release workflow triggers on version tags (`v*`, e.g. `v0.1.0`) or manual `workflow_dispatch`. It verifies that the tag matches `package.json` and `zotero-plugin/package.json`, packages CLI binaries from `dist-bin/<platform-arch>/`, builds the Zotero plugin (`search-bibtex.xpi`), generates `SHA256SUMS.txt`, and publishes all assets to the corresponding GitHub Release.
 
 ## Pre-Release Verification
 
@@ -81,4 +81,4 @@ Before releasing, make sure these files reflect the latest behavior:
 - `docs/TESTING.md` / `docs/TESTING.zh-CN.md`
 - `SKILL.md`
 
-When bumping the CLI version, update `package.json`, `src/cli.ts`, and both changelogs.
+When bumping the version, update `package.json`, `zotero-plugin/package.json`, `src/cli.ts`, `CHANGELOG.md`, and `CHANGELOG.zh-CN.md` together, then create an annotated tag (`git tag -a vX.Y.Z -m "Release vX.Y.Z"`) and push the tag when ready to trigger the release workflow.

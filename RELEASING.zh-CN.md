@@ -1,6 +1,6 @@
 # 发布流程
 
-GitHub Actions 发布工作流会自动打包 `dist-bin/<platform-arch>/` 下的 CLI 二进制并更新到 `main-latest` Release。Zotero 插件在 `zotero-plugin/package.json` 中单独维护版本号，并单独构建为 `.xpi` 安装包（见[插件构建说明](zotero-plugin/README.md#构建)）。
+GitHub Actions 发布工作流会在推送版本标签（`v*`，例如 `v0.1.0`）或手动触发 `workflow_dispatch` 时运行。它会校验标签与 `package.json`、`zotero-plugin/package.json` 的版本号一致，打包 `dist-bin/<platform-arch>/` 下的 CLI 二进制并构建 Zotero 插件安装包 `search-bibtex.xpi`，生成 `SHA256SUMS.txt` 后统一发布到对应版本的 GitHub Release。
 
 ## 发布前校验
 
@@ -81,4 +81,4 @@ codesign --sign - dist-bin/macos-arm64/search-bibtex
 - `docs/TESTING.md` / `docs/TESTING.zh-CN.md`
 - `SKILL.md`
 
-版本号变更时，请同步更新 `package.json`、`src/cli.ts` 以及中英文变更记录。
+版本号变更时，请同步更新 `package.json`、`zotero-plugin/package.json`、`src/cli.ts` 以及 `CHANGELOG.md` 和 `CHANGELOG.zh-CN.md`，并创建附注标签（`git tag -a vX.Y.Z -m "Release vX.Y.Z"`），推送标签后即可触发发布构建。

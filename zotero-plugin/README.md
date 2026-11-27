@@ -10,6 +10,8 @@ Language: [中文](#中文) | [English](#english)
 
 ### 安装
 
+你可以从仓库的各版本 GitHub Releases 下载预构建的 `search-bibtex.xpi`，也可以按下方[构建](#构建)步骤从源码打包：
+
 1. 在 Zotero 中打开 **工具 → 插件**。
 2. 点击右上角齿轮图标，选择 **从文件安装插件**。
 3. 选中 `search-bibtex.xpi` 完成安装。
@@ -79,6 +81,8 @@ A bibliography search and item-update plugin for Zotero 8–10. Search public ac
 The `.xpi` package bundles the search engine and update planner, so no Node.js or CLI installation is required.
 
 ### Installation
+
+Download the prebuilt `search-bibtex.xpi` from the versioned GitHub Releases, or package it from source using the steps under [Build from Source](#build-from-source):
 
 1. In Zotero, open **Tools → Plugins**.
 2. Open the gear menu in the top-right corner and choose **Install Add-on From File…**.
