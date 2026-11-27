@@ -15,16 +15,21 @@ export function createCustomSearchSource(config: CustomSourceConfig): SearchSour
     name: config.name,
     search: async (context) => searchCustomHttpJsonSource(config, context),
     fetchBibtex: async (record, context) => {
+      const requestOptions = {
+        signal: context.signal,
+        session: context.session,
+        credentials: context.credentials
+      };
       switch (config.bibtex.strategy) {
         case "doi":
           if (!record.doi) {
             throw new Error(`Custom source ${config.name} requires DOI for BibTeX strategy "doi".`);
           }
-          return fetchDoiBibtex(record.doi, context.fetcher, { signal: context.signal });
+          return fetchDoiBibtex(record.doi, context.fetcher, requestOptions);
         case "url": {
           const url = renderRecordTemplate(config.bibtex.urlTemplate, record, config.name);
           return validateFetchedBibtex(
-            await fetchText(context.fetcher, url, config.bibtex.accept, { signal: context.signal }),
+            await fetchText(context.fetcher, url, config.bibtex.accept, requestOptions),
             url
           );
         }
@@ -40,7 +45,11 @@ async function searchCustomHttpJsonSource(
   context: SourceSearchContext
 ): Promise<BibliographicCandidate[]> {
   const url = renderSearchTemplate(config.search.url, context, config.name);
-  const response = await fetchJson<unknown>(context.fetcher, url, { signal: context.signal });
+  const response = await fetchJson<unknown>(context.fetcher, url, {
+    signal: context.signal,
+    session: context.session,
+    credentials: context.credentials
+  });
   const items = readPath(response, config.response.itemsPath, `${config.name}.response.items_path`);
 
   if (!Array.isArray(items)) {

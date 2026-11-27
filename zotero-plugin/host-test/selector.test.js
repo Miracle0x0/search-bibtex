@@ -77,10 +77,50 @@ describe("Search BibTeX in Zotero", () => {
   const pref = "extensions.zotero.search-bibtex.searchSettings";
   const title = "Offline Zotero integration fixture";
   const hosts = new Set();
-  let main, item, clipboard, dialog, ready, sourcesUnavailable;
-  let crossrefItems, openalexWorks, arxivXml, dblpResponse;
+  const capturedRequests = [];
+  let main, item, clipboard, dialog, ready, sourcesUnavailable, mockedBridge, origHostFetch, useRealHostFetch;
+  let crossrefItems, openalexWorks, arxivXml, dblpResponse, dblpSparqlResponse;
   const doiEntries = new Map();
   const dblpEntries = new Map();
+  const mockFetch = async (input, init) => {
+    const parsedUrl = new URL(input);
+    const host = parsedUrl.hostname;
+    hosts.add(host);
+    capturedRequests.push({
+      host,
+      url: parsedUrl.toString(),
+      headers: new Headers(init?.headers)
+    });
+    if (sourcesUnavailable) return new Response("", { status: 503 });
+    switch (host) {
+      case "export.arxiv.org":
+        if (arxivXml) return new Response(arxivXml, { status: 200, headers: { "Content-Type": "application/xml" } });
+        return new Response("", { status: 429, headers: { "Retry-After": "60" } });
+      case "api.crossref.org": return Response.json({ message: { items: crossrefItems } });
+      case "api.openalex.org": return Response.json({ results: openalexWorks });
+      case "doi.org": {
+        const doi = decodeURIComponent(parsedUrl.pathname.slice(1));
+        if (!doiEntries.has(doi)) throw Error(`Unexpected DOI: ${doi}`);
+        return new Response(doiEntries.get(doi));
+      }
+      case "api.semanticscholar.org": return Response.json({ data: [] });
+      case "sparql.dblp.org":
+        if (dblpSparqlResponse instanceof Response) return dblpSparqlResponse.clone();
+        return Response.json(dblpSparqlResponse ?? { results: { bindings: [] } });
+      case "dblp.org": {
+        if (parsedUrl.pathname.startsWith("/rec/")) {
+          const key = parsedUrl.pathname.slice("/rec/".length);
+          if (dblpEntries.has(key)) {
+            const entry = dblpEntries.get(key);
+            return entry instanceof Response ? entry : new Response(entry, { status: 200, headers: { "Content-Type": "application/x-bibtex" } });
+          }
+        }
+        if (dblpResponse instanceof Response) return dblpResponse.clone();
+        return Response.json(dblpResponse ?? { result: { hits: {} } });
+      }
+      default: throw Error(`Unexpected test request to ${host}`);
+    }
+  };
   const observe = doc => {
     if (doc.documentURI !== "chrome://search-bibtex/content/selector.xhtml") return;
     dialog = doc.defaultView;
@@ -92,37 +132,16 @@ describe("Search BibTeX in Zotero", () => {
       }
     });
     observer.observe(doc, { subtree: true, attributes: true, attributeFilter: ["data-l10n-id"] });
-    dialog.fetch = async input => {
-      const parsedUrl = new URL(input);
-      const host = parsedUrl.hostname;
-      hosts.add(host);
-      if (sourcesUnavailable) return new Response("", { status: 503 });
-      switch (host) {
-        case "export.arxiv.org":
-          if (arxivXml) return new Response(arxivXml, { status: 200, headers: { "Content-Type": "application/xml" } });
-          return new Response("", { status: 429 });
-        case "api.crossref.org": return Response.json({ message: { items: crossrefItems } });
-        case "api.openalex.org": return Response.json({ results: openalexWorks });
-        case "doi.org": {
-          const doi = decodeURIComponent(parsedUrl.pathname.slice(1));
-          if (!doiEntries.has(doi)) throw Error(`Unexpected DOI: ${doi}`);
-          return new Response(doiEntries.get(doi));
+    if (!useRealHostFetch) {
+      dialog.fetch = mockFetch;
+      if (Zotero.SearchBibtexHostBridge) {
+        if (Zotero.SearchBibtexHostBridge !== mockedBridge) {
+          mockedBridge = Zotero.SearchBibtexHostBridge;
+          origHostFetch = mockedBridge.fetch;
         }
-        case "api.semanticscholar.org": return Response.json({ data: [] });
-        case "dblp.org": {
-          if (parsedUrl.pathname.startsWith("/rec/")) {
-            const key = parsedUrl.pathname.slice("/rec/".length);
-            if (dblpEntries.has(key)) {
-              const entry = dblpEntries.get(key);
-              return entry instanceof Response ? entry : new Response(entry, { status: 200, headers: { "Content-Type": "application/x-bibtex" } });
-            }
-          }
-          if (dblpResponse instanceof Response) return dblpResponse.clone();
-          return Response.json(dblpResponse ?? { result: { hits: {} } });
-        }
-        default: throw Error(`Unexpected test request to ${host}`);
+        mockedBridge.fetch = mockFetch;
       }
-    };
+    }
   };
   async function openSearchMenu() {
     ready = Promise.withResolvers();
@@ -141,9 +160,11 @@ describe("Search BibTeX in Zotero", () => {
     await main.ZoteroPane.selectItem(item.id);
     clipboard = Zotero.Utilities.Internal.copyTextToClipboard;
     hosts.clear();
+    capturedRequests.length = 0;
     doiEntries.clear();
     dblpEntries.clear();
     dblpResponse = undefined;
+    dblpSparqlResponse = undefined;
     crossrefItems = [
       { title: [title] },
       {
@@ -163,6 +184,12 @@ describe("Search BibTeX in Zotero", () => {
 
   afterEach(async () => {
     Services.obs.removeObserver(observe, "document-element-inserted");
+    if (mockedBridge && origHostFetch && Zotero.SearchBibtexHostBridge === mockedBridge) {
+      mockedBridge.fetch = origHostFetch;
+    }
+    mockedBridge = undefined;
+    origHostFetch = undefined;
+    useRealHostFetch = false;
     Zotero.Utilities.Internal.copyTextToClipboard = clipboard;
     Zotero.Prefs.clear(pref, true);
     if (dialog && !dialog.closed) await closeWindow(dialog);
@@ -203,7 +230,7 @@ describe("Search BibTeX in Zotero", () => {
     Zotero.Utilities.Internal.copyTextToClipboard = text => { copied = text; };
     clickAtCenter(dialog, doc.getElementById("copy"));
     expect(copied).toContain("title = {Second candidate}");
-    expect(hosts.size).toBe(5);
+    expect(hosts.size).toBe(4);
 
     const closed = new Promise(resolve => dialog.addEventListener("unload", resolve, { once: true }));
     clickAtCenter(dialog, doc.getElementById("close"));
@@ -313,9 +340,10 @@ describe("Search BibTeX in Zotero", () => {
   it("saves, applies and resets settings through Zotero preferences", async () => {
     const { win, form } = await openSettings();
     try {
-      expect(form.querySelectorAll("fieldset legend").length).toBe(3);
+      expect(form.querySelectorAll("fieldset legend").length).toBe(4);
       const checkboxes = [...form.querySelectorAll("li input")];
-      expect(checkboxes.filter(box => box.checked).length).toBe(6);
+      expect(checkboxes.length).toBe(6);
+      expect(checkboxes.filter(box => box.checked).length).toBe(5);
       for (const field of [form.elements.limit, form.elements.timeout]) {
         const initial = field.value;
         field.value = "0";
@@ -325,10 +353,36 @@ describe("Search BibTeX in Zotero", () => {
         expect(Zotero.Prefs.get(pref, true)).toBeUndefined();
         field.value = initial;
       }
+
+      // Invalid Crossref email blocks submit and sets email error status
+      form.elements.crossrefMailto.value = "not-an-email";
+      form.querySelector('[type="submit"]').click();
+      expect(form.querySelector('[role="status"]').dataset.l10nId).toBe("search-bibtex-invalid-email");
+      expect(form.querySelector('[role="status"]').dataset.tone).toBe("error");
+      expect(Zotero.Prefs.get(pref, true)).toBeUndefined();
+
+      // Toggle showApiKeys reveals and masks secret inputs
+      expect(form.elements.openalexApiKey.type).toBe("password");
+      expect(form.elements.semanticScholarApiKey.type).toBe("password");
+      expect(form.elements.crossrefPlusApiToken.type).toBe("password");
+      form.elements.showApiKeys.click();
+      expect(form.elements.openalexApiKey.type).toBe("text");
+      expect(form.elements.semanticScholarApiKey.type).toBe("text");
+      expect(form.elements.crossrefPlusApiToken.type).toBe("text");
+      form.elements.showApiKeys.click();
+      expect(form.elements.openalexApiKey.type).toBe("password");
+
+      form.elements.openalexApiKey.value = " oa-host-key ";
+      form.elements.semanticScholarApiKey.value = " s2-host-key ";
+      form.elements.crossrefMailto.value = " host@example.org ";
+      form.elements.crossrefPlusApiToken.value = " plus-host-token ";
+
       form.elements.limit.value = 1;
       form.elements.timeout.value = 5;
       form.elements.parallel.click();
-      for (const box of checkboxes) box.click();
+      for (const box of checkboxes) {
+        if (box.checked) box.click();
+      }
       expect(checkboxes.every(box => box.closest("li").classList.contains("is-unchecked"))).toBe(true);
       form.querySelector('[type="submit"]').click();
       expect(form.querySelector('[role="status"]').dataset.l10nId).toBe("search-bibtex-choose-source");
@@ -336,6 +390,7 @@ describe("Search BibTeX in Zotero", () => {
       expect(Zotero.Prefs.get(pref, true)).toBeUndefined();
       form.querySelector('[value="crossref"]').click();
       form.querySelector('[value="dblp"]').click();
+      form.querySelector('[value="semantic-scholar"]').click();
       const crossref = form.querySelector('[value="crossref"]').closest("li");
       crossref.querySelector("button").click();
       crossref.querySelector("button").click();
@@ -345,10 +400,16 @@ describe("Search BibTeX in Zotero", () => {
       form.querySelector('[type="submit"]').click();
       expect(form.querySelector('[role="status"]').dataset.tone).toBe("success");
       expect(JSON.parse(Zotero.Prefs.get(pref, true))).toEqual({
-        sourcePriority: ["crossref", "dblp"],
+        sourcePriority: ["crossref", "dblp", "semantic-scholar"],
         limit: 1,
         timeoutSeconds: 5,
         parallel: false,
+        credentials: {
+          openalexApiKey: "oa-host-key",
+          semanticScholarApiKey: "s2-host-key",
+          crossrefMailto: "host@example.org",
+          crossrefPlusApiToken: "plus-host-token"
+        },
         update: {
           mode: "fill-empty",
           updateItemType: false,
@@ -359,8 +420,14 @@ describe("Search BibTeX in Zotero", () => {
       await closeWindow(win);
     }
     hosts.clear();
+    capturedRequests.length = 0;
     await openSearchMenu();
-    expect([...hosts]).toEqual(["api.crossref.org", "dblp.org"]);
+    expect([...hosts]).toEqual(["api.crossref.org", "dblp.org", "api.semanticscholar.org"]);
+    const crossrefReq = capturedRequests.find(req => req.host === "api.crossref.org");
+    const s2Req = capturedRequests.find(req => req.host === "api.semanticscholar.org");
+    expect(new URL(crossrefReq.url).searchParams.get("mailto")).toBe("host@example.org");
+    expect(crossrefReq.headers.get("crossref-plus-api-token")).toBe("Bearer plus-host-token");
+    expect(s2Req.headers.get("x-api-key")).toBe("s2-host-key");
     expect(candidateOptions(dialog.document).length).toBe(1);
     expect(dialog.document.getElementById("update-mode").value).toBe("fill-empty");
     await waitForUpdateReady(dialog.document);
@@ -371,11 +438,21 @@ describe("Search BibTeX in Zotero", () => {
     try {
       expect(reopened.form.elements.limit.value).toBe("1");
       expect(reopened.form.querySelector("li input").value).toBe("crossref");
+      expect(reopened.form.elements.openalexApiKey.value).toBe("oa-host-key");
+      expect(reopened.form.elements.semanticScholarApiKey.value).toBe("s2-host-key");
+      expect(reopened.form.elements.crossrefMailto.value).toBe("host@example.org");
+      expect(reopened.form.elements.crossrefPlusApiToken.value).toBe("plus-host-token");
+      expect(reopened.form.elements.showApiKeys.checked).toBe(false);
+      expect(reopened.form.elements.openalexApiKey.type).toBe("password");
       expect(reopened.form.elements.updateMode.value).toBe("fill-empty");
       expect(reopened.form.elements.updateItemType.checked).toBe(false);
       expect(reopened.form.elements.updateCitationKey.checked).toBe(true);
       reopened.form.elements.defaults.click();
       expect(reopened.form.elements.limit.value).toBe("10");
+      expect(reopened.form.elements.openalexApiKey.value).toBe("");
+      expect(reopened.form.elements.semanticScholarApiKey.value).toBe("");
+      expect(reopened.form.elements.crossrefMailto.value).toBe("");
+      expect(reopened.form.elements.crossrefPlusApiToken.value).toBe("");
       expect(reopened.form.elements.updateMode.value).toBe("overwrite");
       expect(reopened.form.elements.updateItemType.checked).toBe(true);
       expect(reopened.form.elements.updateCitationKey.checked).toBe(false);
@@ -401,7 +478,7 @@ describe("Search BibTeX in Zotero", () => {
       expect(Zotero.Prefs.get(pref, true)).toBe("{");
       form.elements.defaults.click();
       expect(form.querySelector('[role="status"]').dataset.tone).toBe("success");
-      expect(form.querySelectorAll("li input:checked").length).toBe(6);
+      expect(form.querySelectorAll("li input:checked").length).toBe(5);
       expect(Zotero.Prefs.get(pref, true)).toBeUndefined();
     } finally {
       await closeWindow(win);
@@ -1040,11 +1117,12 @@ describe("Search BibTeX in Zotero", () => {
     }
   });
 
-  it("handles DBLP HTTP 202 HTML challenge warnings and resolves DBLP crossref pairs with 0001 suffixes", async () => {
+  it("handles DBLP HTTP 202 HTML challenge warnings, SPARQL fallback, and DBLP crossref pairs with 0001 suffixes", async () => {
     dblpResponse = new Response("<!doctype html><html><title>Making sure you're not a bot!</title></html>", {
       status: 202,
       headers: { "Content-Type": "text/html; charset=utf-8" }
     });
+    dblpSparqlResponse = new Response("SPARQL unavailable", { status: 500 });
     crossrefItems = [{ title: [title] }];
 
     await openSearchMenu();
@@ -1052,6 +1130,27 @@ describe("Search BibTeX in Zotero", () => {
     expect(doc.getElementById("issues").textContent).toContain("202");
     expect(candidateOptions(doc).length).toBe(1);
     await closeWindow(dialog);
+
+    // When SPARQL fallback succeeds, DBLP candidate is returned without 202 error
+    dblpSparqlResponse = {
+      results: {
+        bindings: [{
+          pub: { value: "https://dblp.org/rec/conf/acl/SparqlPaper24" },
+          title: { value: `${title}.` },
+          year: { value: "2024" },
+          venue: { value: "ACL" },
+          authors: { value: "Ada Lovelace 0001" }
+        }]
+      }
+    };
+    crossrefItems = [];
+    await openSearchMenu();
+    doc = dialog.document;
+    expect(doc.getElementById("issues").textContent).not.toContain("202");
+    expect(candidateOptions(doc).length).toBe(1);
+    expect(candidateOptions(doc)[0].querySelector(".badge-source").dataset.source).toBe("dblp");
+    await closeWindow(dialog);
+    dblpSparqlResponse = undefined;
 
     const preprint = new Zotero.Item("preprint");
     preprint.setField("title", "Crossref DBLP Paper");
@@ -1108,6 +1207,236 @@ describe("Search BibTeX in Zotero", () => {
     } finally {
       const live = await Zotero.Items.getAsync(preprint.id);
       if (live) await live.eraseTx();
+    }
+  });
+
+  it("enforces target-host cooldown without duplicate entry hits and strips cross-origin credentials over native Zotero HTTP", async () => {
+    const { HttpServer } = ChromeUtils.importESModule("chrome://remote/content/server/httpd.sys.mjs");
+    const { createSearchSession, fetchJson, fetchText } = ChromeUtils.importESModule("chrome://search-bibtex/content/search.mjs");
+    const servers = [];
+    let entryHits = 0;
+    let coolingHits = 0;
+    let healthyHits = 0;
+    let headerHits = 0;
+
+    function startServer() {
+      const server = new HttpServer();
+      server.start(-1);
+      servers.push(server);
+      const port = server.identity.primaryPort;
+      server.identity.add("http", "127.0.0.1", port);
+      server.identity.add("http", "localhost", port);
+      return { server, port };
+    }
+
+    try {
+      const cooling = startServer();
+      cooling.server.registerPrefixHandler("/", (_request, response) => {
+        coolingHits += 1;
+        response.setStatusLine("1.1", 503, "Service Unavailable");
+        response.setHeader("Retry-After", "60", false);
+        response.setHeader("Content-Type", "text/plain", false);
+        response.write("Cooling down");
+      });
+
+      const healthy = startServer();
+      healthy.server.registerPathHandler("/ok", (_request, response) => {
+        healthyHits += 1;
+        response.setStatusLine("1.1", 200, "OK");
+        response.setHeader("Content-Type", "application/x-bibtex", false);
+        response.write("@article{ZoteroRedirectOk,\n  title = {Healthy Native Redirect}\n}");
+      });
+      healthy.server.registerPathHandler("/set-cookie", (_request, response) => {
+        response.setStatusLine("1.1", 200, "OK");
+        response.setHeader("Set-Cookie", "zotero_search_test=secret-session; Path=/", false);
+        response.setHeader("Cache-Control", "no-store", false);
+        response.setHeader("Content-Type", "text/plain", false);
+        response.write("cookie set");
+      });
+      healthy.server.registerPathHandler("/echo-bytes", (request, response) => {
+        const bis = Components.classes["@mozilla.org/binaryinputstream;1"]
+          .createInstance(Components.interfaces.nsIBinaryInputStream);
+        bis.setInputStream(request.bodyInputStream);
+        const len = bis.available();
+        const reqBytes = len > 0 ? bis.readByteArray(len) : [];
+        response.setStatusLine("1.1", 200, "OK");
+        response.setHeader("Content-Type", "application/octet-stream", false);
+        if (reqBytes.length > 0) {
+          const bos = Components.classes["@mozilla.org/binaryoutputstream;1"]
+            .createInstance(Components.interfaces.nsIBinaryOutputStream);
+          bos.setOutputStream(response.bodyOutputStream);
+          bos.writeByteArray(reqBytes);
+        }
+      });
+      healthy.server.registerPathHandler("/headers", (request, response) => {
+        headerHits += 1;
+        const seen = {
+          authorization: request.hasHeader("Authorization"),
+          xApiKey: request.hasHeader("x-api-key"),
+          crossrefPlusToken: request.hasHeader("Crossref-Plus-API-Token"),
+          accept: request.hasHeader("Accept") ? request.getHeader("Accept") : "",
+          xCustomTuple: request.hasHeader("X-Custom-Tuple") ? request.getHeader("X-Custom-Tuple") : "",
+          xFromRequest: request.hasHeader("X-From-Request") ? request.getHeader("X-From-Request") : "",
+          cookie: request.hasHeader("Cookie") ? request.getHeader("Cookie") : "",
+          userAgent: request.hasHeader("User-Agent") ? request.getHeader("User-Agent") : ""
+        };
+        response.setStatusLine("1.1", 200, "OK");
+        response.setHeader("Cache-Control", "no-store", false);
+        response.setHeader("Content-Type", "application/json", false);
+        response.write(JSON.stringify(seen));
+      });
+
+      const entry = startServer();
+      entry.server.registerPathHandler("/entry-1", (_request, response) => {
+        entryHits += 1;
+        response.setStatusLine("1.1", 302, "Found");
+        response.setHeader("Location", `http://localhost:${cooling.port}/target-1`, false);
+      });
+      entry.server.registerPathHandler("/entry-2", (_request, response) => {
+        entryHits += 1;
+        response.setStatusLine("1.1", 302, "Found");
+        response.setHeader("Location", `http://localhost:${cooling.port}/target-2`, false);
+      });
+      entry.server.registerPathHandler("/entry-ok", (_request, response) => {
+        entryHits += 1;
+        response.setStatusLine("1.1", 302, "Found");
+        response.setHeader("Location", `http://127.0.0.1:${healthy.port}/ok`, false);
+      });
+      entry.server.registerPathHandler("/auth-redirect", (_request, response) => {
+        response.setStatusLine("1.1", 302, "Found");
+        response.setHeader("Location", `http://127.0.0.1:${healthy.port}/headers`, false);
+      });
+
+      sourcesUnavailable = true;
+      await openSearchMenu();
+      const bridge = dialog.arguments[0].hostBridge;
+      bridge.fetch = origHostFetch;
+      expect(typeof bridge.fetch).toBe("function");
+
+      const session = createSearchSession({ retry: { maxRetries: 1, baseDelayMs: 5, maxDelayMs: 10 } });
+
+      await expect(
+        fetchText(bridge.fetch, `http://127.0.0.1:${entry.port}/entry-1`, "application/x-bibtex", { session })
+      ).rejects.toMatchObject({ status: 503, kind: "server-error" });
+      expect(entryHits).toBe(1);
+      expect(coolingHits).toBe(1);
+
+      // Second entry redirects to the cooling host (localhost): must hit entry once and stop before hitting localhost again
+      await expect(
+        fetchText(bridge.fetch, `http://127.0.0.1:${entry.port}/entry-2`, "application/x-bibtex", { session })
+      ).rejects.toMatchObject({ status: 503, kind: "server-error" });
+      expect(entryHits).toBe(2);
+      expect(coolingHits).toBe(1);
+
+      // Entry redirecting to a healthy host still resolves cleanly
+      const okBib = await fetchText(bridge.fetch, `http://127.0.0.1:${entry.port}/entry-ok`, "application/x-bibtex", { session });
+      expect(okBib).toContain("@article{ZoteroRedirectOk");
+      expect(entryHits).toBe(3);
+      expect(healthyHits).toBe(1);
+
+      // Same-hostname port change (127.0.0.1:entryPort -> 127.0.0.1:healthyPort) is cross-origin and must strip secrets
+      const forwarded = await fetchJson(bridge.fetch, `http://127.0.0.1:${entry.port}/auth-redirect`, {
+        session,
+        headers: {
+          Authorization: "Bearer oa-secret",
+          "x-api-key": "s2-secret",
+          "Crossref-Plus-API-Token": "Bearer cr-secret"
+        }
+      });
+      expect(forwarded).toMatchObject({
+        authorization: false,
+        xApiKey: false,
+        crossrefPlusToken: false,
+        userAgent: "search-bibtex/0.1"
+      });
+
+      const headersUrl = `http://127.0.0.1:${healthy.port}/headers`;
+
+      // Seed Zotero cookie jar via non-anonymous XPCOM XHR (explicit mozAnon: false for 10.*, untouched notificationCallbacks for 8.0)
+      const ControlXHR = Components.utils.getGlobalForObject(Zotero.CookieSandbox ?? Zotero.HTTP).XMLHttpRequest;
+      const controlRequest = url => new Promise((resolve, reject) => {
+        const xhr = new ControlXHR({ mozAnon: false });
+        xhr.mozBackgroundRequest = true;
+        xhr.open("GET", url, true);
+        if (xhr.channel instanceof Components.interfaces.nsIHttpChannelInternal) {
+          xhr.channel.forceAllowThirdPartyCookie = true;
+        }
+        if (xhr.channel instanceof Components.interfaces.nsIRequest) {
+          xhr.channel.loadFlags |= Components.interfaces.nsIRequest.LOAD_BYPASS_CACHE;
+        }
+        xhr.onloadend = () => resolve(xhr.responseText);
+        xhr.onerror = () => reject(new Error(`Control XHR failed for ${url}`));
+        xhr.send(null);
+      });
+      await controlRequest(`http://127.0.0.1:${healthy.port}/set-cookie`);
+      const plainHeaders = JSON.parse(await controlRequest(headersUrl));
+      expect(plainHeaders.cookie).toContain("zotero_search_test=secret-session");
+
+      const anonFollowHeaders = await (await bridge.fetch(headersUrl)).json();
+      expect(anonFollowHeaders.cookie).toBe("");
+
+      const anonManualHeaders = await (await bridge.fetch(headersUrl, { redirect: "manual" })).json();
+      expect(anonManualHeaders.cookie).toBe("");
+
+      // redirect: "error" must fail before hitting the redirect target
+      const healthyBeforeErrorRedirect = healthyHits;
+      await expect(
+        bridge.fetch(`http://127.0.0.1:${entry.port}/entry-ok`, { redirect: "error" })
+      ).rejects.toMatchObject({ name: "TypeError" });
+      expect(healthyHits).toBe(healthyBeforeErrorRedirect);
+
+      // Binary POST via Request preserves exact non-UTF-8 bytes in both request and response
+      const rawPayload = new Uint8Array([0xff, 0x00, 0xfe, 0x80]);
+      const postRequest = new dialog.Request(`http://127.0.0.1:${healthy.port}/echo-bytes`, {
+        method: "POST",
+        body: rawPayload
+      });
+      const echoResponse = await bridge.fetch(postRequest);
+      expect(echoResponse.status).toBe(200);
+      expect(Array.from(new Uint8Array(await echoResponse.arrayBuffer()))).toEqual([0xff, 0x00, 0xfe, 0x80]);
+
+      // Standard Fetch [key, value] tuple headers
+      const tupleHeaders = await (await bridge.fetch(headersUrl, {
+        headers: [["Accept", "application/x-bibtex"], ["X-Custom-Tuple", "tuple-ok"]]
+      })).json();
+      expect(tupleHeaders.accept).toBe("application/x-bibtex");
+      expect(tupleHeaders.xCustomTuple).toBe("tuple-ok");
+
+      // Request object headers (inherited and overridden by init)
+      const reqHeaders = await (await bridge.fetch(new dialog.Request(headersUrl, {
+        headers: { Accept: "application/x-bibtex", "X-From-Request": "req-ok" }
+      }))).json();
+      expect(reqHeaders.accept).toBe("application/x-bibtex");
+      expect(reqHeaders.xFromRequest).toBe("req-ok");
+
+      const overriddenHeaders = await (await bridge.fetch(new dialog.Request(headersUrl, {
+        headers: { Accept: "text/plain", "X-From-Request": "req-only" }
+      }), {
+        headers: [["Accept", "application/json"]]
+      })).json();
+      expect(overriddenHeaders.accept).toBe("application/json");
+      expect(overriddenHeaders.xFromRequest).toBe("");
+
+      // Pre-aborted Request signal must not hit the server
+      const reqAbort = new dialog.AbortController();
+      reqAbort.abort();
+      const hitsBeforeAbort = headerHits;
+      await expect(
+        bridge.fetch(new dialog.Request(headersUrl, { signal: reqAbort.signal }))
+      ).rejects.toMatchObject({ name: "AbortError" });
+      expect(headerHits).toBe(hitsBeforeAbort);
+
+      // Aborted AbortSignal in init is honored by hostBridge.fetch
+      const abortedController = new AbortController();
+      abortedController.abort();
+      await expect(
+        bridge.fetch(`http://127.0.0.1:${healthy.port}/ok`, { signal: abortedController.signal })
+      ).rejects.toMatchObject({ name: "AbortError" });
+    } finally {
+      try {
+        Services.cookies.remove("127.0.0.1", "zotero_search_test", "/", {});
+      } catch {}
+      await Promise.all(servers.map(server => server.stop()));
     }
   });
 });

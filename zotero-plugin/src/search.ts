@@ -1,7 +1,8 @@
 import { formatBibtexText, normalizeDoi } from "../../src/bibtex.js";
+import { createSearchSession, fetchJson, fetchText } from "../../src/http.js";
 import { buildTitleMetadataCandidate, extractArxivId, normalizeWhitespace } from "../../src/queries.js";
 import { searchBibtex } from "../../src/search.js";
-import type { PdfMetadataCandidate } from "../../src/types.js";
+import type { PdfMetadataCandidate, SourceCredentials } from "../../src/types.js";
 
 import { defaultSettings, type SearchSettings } from "./settings.js";
 
@@ -33,17 +34,46 @@ export function itemMetadata(item: ZoteroItem): PdfMetadataCandidate {
   };
 }
 
+function toSourceCredentials(settings: SearchSettings): SourceCredentials | undefined {
+  const creds = settings.credentials;
+  if (!creds) {
+    return undefined;
+  }
+  const openalexApiKey = creds.openalexApiKey.trim() || undefined;
+  const semanticScholarApiKey = creds.semanticScholarApiKey.trim() || undefined;
+  const crossrefMailto = creds.crossrefMailto.trim() || undefined;
+  const crossrefPlusApiToken = creds.crossrefPlusApiToken.trim() || undefined;
+  if (!openalexApiKey && !semanticScholarApiKey && !crossrefMailto && !crossrefPlusApiToken) {
+    return undefined;
+  }
+  return {
+    openalexApiKey,
+    semanticScholarApiKey,
+    crossrefMailto,
+    crossrefPlusApiToken
+  };
+}
+
+function getDefaultFetcher(): typeof fetch {
+  const hostFetch = (globalThis as { Zotero?: { SearchBibtexHostBridge?: { fetch?: typeof fetch } } })
+    .Zotero?.SearchBibtexHostBridge?.fetch;
+  return typeof hostFetch === "function" ? hostFetch : fetch;
+}
+
 export async function searchItem(
   item: ZoteroItem,
   signal: AbortSignal,
-  { settings = defaultSettings, fetcher = fetch }: { settings?: SearchSettings; fetcher?: typeof fetch } = {}
+  { settings = defaultSettings, fetcher }: { settings?: SearchSettings; fetcher?: typeof fetch } = {}
 ) {
+  const activeFetcher = fetcher ?? getDefaultFetcher();
   signal.throwIfAborted();
   const { results, sourceErrors } = await searchBibtex(itemMetadata(item), {
     preferences: { sourcePriority: settings.sourcePriority, limit: settings.limit },
     timeoutMs: settings.timeoutSeconds * 1000,
     parallel: settings.parallel,
-    fetcher: (url, init) => fetcher(url, {
+    signal,
+    credentials: toSourceCredentials(settings),
+    fetcher: (url, init) => activeFetcher(url, {
       ...init,
       credentials: "omit",
       signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal
@@ -53,4 +83,4 @@ export async function searchItem(
   return { results, sourceErrors };
 }
 
-export { formatBibtexText };
+export { createSearchSession, fetchJson, fetchText, formatBibtexText };

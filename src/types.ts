@@ -81,11 +81,28 @@ export interface SearchResult {
   bibtex: string;
 }
 
+export interface SourceCredentials {
+  openalexApiKey?: string;
+  semanticScholarApiKey?: string;
+  crossrefMailto?: string;
+  crossrefPlusApiToken?: string;
+}
+
+export type HttpErrorKind =
+  | "rate-limit"
+  | "budget-exhausted"
+  | "auth-required"
+  | "bot-challenge"
+  | "server-error"
+  | "http-error"
+  | "invalid-response";
+
 export interface SearchSourceError {
   source: PaperSource;
   query: string;
   message: string;
   status?: number;
+  kind?: HttpErrorKind;
 }
 
 export interface SearchResponse {

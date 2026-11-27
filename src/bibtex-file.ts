@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import type { FetchLike } from "./http.js";
+import { createSearchSession, type FetchLike, type SearchSession } from "./http.js";
 import type { CustomSourceConfig } from "./config.js";
 import { formatBibtexText } from "./bibtex.js";
 import { extractArxivId, extractDoi, normalizeWhitespace } from "./metadata.js";
@@ -10,7 +10,8 @@ import type {
   PdfMetadataCandidate,
   SearchResponse,
   SearchResult,
-  SearchSourceError
+  SearchSourceError,
+  SourceCredentials
 } from "./types.js";
 
 export interface BibtexDocumentSegment {
@@ -63,6 +64,8 @@ export interface BibtexRefinementOptions {
   fetcher?: FetchLike;
   preferences?: SearchPreferenceInput;
   customSources?: CustomSourceConfig[];
+  credentials?: SourceCredentials;
+  session?: SearchSession;
   filePath?: string;
   parallel?: boolean;
   timeoutMs?: number;
@@ -119,6 +122,8 @@ export async function refineBibtexDocument(
   let entryIndex = 0;
   let processedEntries = 0;
   const selectResult = options.selectResult ?? selectFirstSearchResult;
+  const session = options.session ?? createSearchSession({ credentials: options.credentials });
+  const bibtexLimit = options.selectResult ? undefined : 1;
 
   options.onProgress?.({
     completed: 0,
@@ -160,6 +165,9 @@ export async function refineBibtexDocument(
       fetcher: options.fetcher,
       preferences: options.preferences,
       customSources: options.customSources,
+      credentials: options.credentials,
+      session,
+      bibtexLimit,
       parallel: options.parallel,
       timeoutMs: options.timeoutMs,
       onProgress: (searchProgress) => {

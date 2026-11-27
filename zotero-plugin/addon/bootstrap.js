@@ -290,10 +290,289 @@ async function runItemTransaction(libraryID, itemKey, callback) {
   return outcome;
 }
 
+function createAbortError() {
+  const error = new Error("Aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+function normalizeRequestHeaders(rawHeaders) {
+  const entries = [];
+  if (!rawHeaders) return entries;
+  if (Array.isArray(rawHeaders)) {
+    for (const pair of rawHeaders) {
+      if (Array.isArray(pair) && pair.length >= 2) {
+        entries.push([String(pair[0]), String(pair[1])]);
+      }
+    }
+    return entries;
+  }
+  if (typeof rawHeaders.entries === "function") {
+    for (const [key, value] of rawHeaders.entries()) {
+      entries.push([String(key), String(value)]);
+    }
+    return entries;
+  }
+  if (typeof rawHeaders.forEach === "function") {
+    rawHeaders.forEach((value, key) => {
+      entries.push([String(key), String(value)]);
+    });
+    return entries;
+  }
+  for (const [key, value] of Object.entries(rawHeaders)) {
+    if (value !== undefined) {
+      entries.push([key, String(value)]);
+    }
+  }
+  return entries;
+}
+
+function buildResponseHeaders({ HeadersCtor, xhr, redirectStatus, redirectLocation, redirectChannel }) {
+  const responseHeaders = new HeadersCtor();
+  if (redirectStatus) {
+    if (redirectChannel && typeof redirectChannel.visitResponseHeaders === "function") {
+      try {
+        redirectChannel.visitResponseHeaders({
+          visitHeader(name, value) {
+            try {
+              responseHeaders.append(name, value);
+            } catch {}
+          }
+        });
+      } catch {}
+    }
+    if (redirectChannel && typeof redirectChannel.getResponseHeader === "function") {
+      for (const name of ["Content-Type", "Retry-After"]) {
+        if (!responseHeaders.has(name)) {
+          try {
+            const value = redirectChannel.getResponseHeader(name);
+            if (typeof value === "string" && value !== "") {
+              responseHeaders.set(name, value);
+            }
+          } catch {}
+        }
+      }
+    }
+    if (redirectLocation) {
+      responseHeaders.set("Location", redirectLocation);
+    }
+    return responseHeaders;
+  }
+  if (typeof xhr.getAllResponseHeaders === "function") {
+    const raw = xhr.getAllResponseHeaders() || "";
+    for (const line of raw.split(/\r?\n/)) {
+      const colonIndex = line.indexOf(":");
+      if (colonIndex <= 0) continue;
+      const name = line.slice(0, colonIndex).trim();
+      const value = line.slice(colonIndex + 1).trim();
+      if (name) {
+        try {
+          responseHeaders.append(name, value);
+        } catch {}
+      }
+    }
+  }
+  return responseHeaders;
+}
+
+async function hostFetch(input, init = {}) {
+  const isRequest = typeof input === "object" && input !== null && typeof input.url === "string";
+  const isUrl = typeof input === "object" && input !== null && !isRequest && typeof input.href === "string";
+  const url = typeof input === "string"
+    ? input
+    : isRequest
+      ? input.url
+      : isUrl
+        ? input.href
+        : String(input);
+  const method = String(init?.method ?? (isRequest && input.method ? input.method : "GET"));
+  const redirectMode = init?.redirect ?? (isRequest && input.redirect ? input.redirect : "follow");
+  const rawHeaders = init && init.headers !== undefined
+    ? init.headers
+    : (isRequest && input.headers ? input.headers : undefined);
+  const headerEntries = normalizeRequestHeaders(rawHeaders);
+  const hasSignalOverride = init !== null && typeof init === "object" && "signal" in init;
+  const signal = hasSignalOverride
+    ? (init.signal === null ? undefined : (init.signal !== undefined ? init.signal : (isRequest ? input.signal : undefined)))
+    : (isRequest ? input.signal : undefined);
+
+  if (signal?.aborted) {
+    throw signal.reason ?? createAbortError();
+  }
+
+  let body = null;
+  if (init && init.body !== undefined) {
+    body = init.body;
+    if (body !== null && typeof body === "object" && "buffer" in body && typeof body.byteLength === "number") {
+      body = Uint8Array.from(new Uint8Array(body.buffer, body.byteOffset ?? 0, body.byteLength));
+    } else if (
+      body !== null
+      && typeof body === "object"
+      && typeof body.byteLength === "number"
+      && typeof body.slice === "function"
+      && !("size" in body)
+    ) {
+      body = Uint8Array.from(new Uint8Array(body));
+    }
+  } else if (isRequest && !/^(GET|HEAD)$/i.test(method) && typeof input.arrayBuffer === "function") {
+    const rawBytes = await input.arrayBuffer();
+    if (rawBytes && rawBytes.byteLength > 0) {
+      body = Uint8Array.from(new Uint8Array(rawBytes));
+    }
+  }
+
+  if (signal?.aborted) {
+    throw signal.reason ?? createAbortError();
+  }
+
+  const mainWindow = Zotero.getMainWindow();
+  const XHRCtor = typeof XMLHttpRequest === "function" ? XMLHttpRequest : mainWindow?.XMLHttpRequest;
+  const HeadersCtor = typeof Headers === "function" ? Headers : mainWindow?.Headers;
+  const ResponseCtor = typeof Response === "function" ? Response : mainWindow?.Response;
+
+  return await new Promise((resolve, reject) => {
+    const xhr = new XHRCtor({ mozAnon: true });
+    xhr.mozBackgroundRequest = true;
+    xhr.timeout = 0;
+
+    let settled = false;
+    let aborted = false;
+    let redirectError = false;
+    let redirectStatus = 0;
+    let redirectLocation = "";
+    let redirectChannel = null;
+
+    const cleanup = () => {
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const settleResolve = value => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+    const settleReject = error => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+    const onAbort = () => {
+      aborted = true;
+      try {
+        xhr.abort();
+      } catch {}
+      settleReject(signal?.reason ?? createAbortError());
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      xhr.open(method, url, true);
+      xhr.responseType = "arraybuffer";
+      if (xhr.channel instanceof Components.interfaces.nsIRequest) {
+        xhr.channel.loadFlags |= Components.interfaces.nsIRequest.LOAD_ANONYMOUS;
+      }
+      if (
+        (redirectMode === "manual" || redirectMode === "error")
+        && xhr.channel instanceof Components.interfaces.nsIHttpChannelInternal
+      ) {
+        xhr.channel.notificationCallbacks = {
+          QueryInterface: ChromeUtils.generateQI(["nsIInterfaceRequestor"]),
+          getInterface(aIID) {
+            if (aIID.equals(Ci.nsIChannelEventSink)) {
+              return {
+                asyncOnChannelRedirect(oldChannel, newChannel, flags, callback) {
+                  if (redirectMode === "error") {
+                    redirectError = true;
+                    oldChannel.cancel(Cr.NS_BINDING_ABORTED);
+                    callback.onRedirectVerifyCallback(Cr.NS_BINDING_ABORTED);
+                    settleReject(new TypeError(`Unexpected redirect for ${url}`));
+                    return;
+                  }
+                  try {
+                    redirectChannel = oldChannel.QueryInterface(Ci.nsIHttpChannel);
+                    const channelStatus = redirectChannel.responseStatus;
+                    redirectStatus = channelStatus >= 300 && channelStatus < 400
+                      ? channelStatus
+                      : (flags & Ci.nsIChannelEventSink.REDIRECT_PERMANENT ? 301 : 302);
+                  } catch {
+                    redirectStatus = flags & Ci.nsIChannelEventSink.REDIRECT_PERMANENT ? 301 : 302;
+                  }
+                  redirectLocation = newChannel.URI.spec;
+                  oldChannel.cancel(Cr.NS_BINDING_ABORTED);
+                  callback.onRedirectVerifyCallback(Cr.NS_BINDING_ABORTED);
+                }
+              };
+            }
+            throw Components.Exception("No interface available", Cr.NS_ERROR_NO_INTERFACE);
+          }
+        };
+      }
+      for (const [name, value] of headerEntries) {
+        xhr.setRequestHeader(name, value);
+      }
+
+      xhr.onloadend = () => {
+        if (settled) return;
+        if (aborted || signal?.aborted) {
+          settleReject(signal?.reason ?? createAbortError());
+          return;
+        }
+        if (redirectError) {
+          settleReject(new TypeError(`Unexpected redirect for ${url}`));
+          return;
+        }
+        const status = redirectStatus || xhr.status;
+        if (!status || status < 100 || status > 599) {
+          settleReject(new TypeError(`NetworkError when attempting to fetch resource: ${url}`));
+          return;
+        }
+        const responseHeaders = buildResponseHeaders({
+          HeadersCtor,
+          xhr,
+          redirectStatus,
+          redirectLocation,
+          redirectChannel
+        });
+        const nullBodyStatus = status === 101
+          || status === 204
+          || status === 205
+          || status === 304
+          || (status >= 301 && status <= 308);
+        const rawResponse = xhr.response;
+        const responseBody = !nullBodyStatus && rawResponse && typeof rawResponse.byteLength === "number"
+          ? new Uint8Array(rawResponse)
+          : null;
+        const response = new ResponseCtor(responseBody, { status, headers: responseHeaders });
+        if (!redirectStatus && typeof xhr.responseURL === "string" && xhr.responseURL) {
+          try {
+            Object.defineProperty(response, "url", { value: xhr.responseURL, enumerable: true });
+          } catch {}
+        }
+        settleResolve(response);
+      };
+
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      xhr.send(body);
+    } catch (error) {
+      if (aborted || signal?.aborted) {
+        settleReject(signal?.reason ?? createAbortError());
+        return;
+      }
+      settleReject(error);
+    }
+  });
+}
+
 function createHostBridge() {
   const schema = createSchemaAdapter();
   return {
     schema,
+    fetch: hostFetch,
     getUpdateModule,
     parseBibtex,
     readItemSnapshot,

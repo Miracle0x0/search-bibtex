@@ -37,11 +37,12 @@ Language: [中文](#中文) | [English](#english)
 
 打开 **设置 → Search BibTeX**，可以按习惯自定义：
 
-- **检索来源与优先级**：勾选需要启用的来源，通过 **上移** / **下移** 调整优先顺序（越靠前的来源排序加分越高）。
+- **检索来源与优先级**：勾选需要启用的来源，通过 **上移** / **下移** 调整优先顺序（越靠前的来源排序加分越高）。默认启用前五个来源；配置好 API Key 后可勾选启用 Semantic Scholar。
+- **API 密钥与礼貌池配置**：可选填写 OpenAlex API Key、Semantic Scholar API Key、Crossref 礼貌池邮箱及 Crossref Plus Token（仅保存在本地 Zotero 首选项中；其中 API Key 与 Token 默认以密码框遮蔽并支持切换明文显示，联系邮箱以明文显示）。
 - **检索参数**：设置最大候选数、超时秒数，以及是否并行请求各来源。
 - **默认更新行为**：配置默认更新模式、是否允许更新条目类型，以及是否同步更新引用键（Citation Key）。
 
-点击 **保存设置** 后，新配置会在下一次打开检索窗口时生效。点击 **恢复默认设置** 可一键还原全部六个来源、10 条候选、30 秒超时、并行检索以及默认的条目更新选项。
+点击 **保存设置** 后，新配置会在下一次打开检索窗口时生效。点击 **恢复默认设置** 可一键还原默认来源（DBLP、arXiv、Crossref、OpenAlex、DOI）、10 条候选、30 秒超时、并行检索、清空凭证配置以及默认的条目更新选项。
 
 ## 构建
 
@@ -109,11 +110,12 @@ Closing the window cancels any in-flight requests. If a source responds with HTT
 
 Open **Settings → Search BibTeX** to configure:
 
-- **Sources and priority**: enable or disable sources and reorder them with **Move up** / **Move down** (higher entries earn a higher source score).
+- **Sources and priority**: enable or disable sources and reorder them with **Move up** / **Move down** (higher entries earn a higher source score). The first five sources are enabled by default; enable Semantic Scholar after configuring an API key below.
+- **API credentials & polite pool**: optionally store an OpenAlex API key, Semantic Scholar API key, Crossref polite-pool email, and Crossref Plus API token in local Zotero preferences (API keys and tokens are masked by default with a show/hide toggle; the contact email is displayed in plain text).
 - **Search behavior**: adjust the maximum result count, timeout in seconds, and parallel vs. serial fetching.
 - **Default item-update options**: choose the default update mode, whether item types may be changed, and whether the Citation Key should also be updated.
 
-Click **Save settings** to apply your preferences to future searches, or **Restore defaults** to reset to all six sources, 10 results, a 30-second timeout, parallel search, and the default update options.
+Click **Save settings** to apply your preferences to future searches, or **Restore defaults** to reset to the five default sources (DBLP, arXiv, Crossref, OpenAlex, DOI), 10 results, a 30-second timeout, parallel search, cleared credentials, and the default update options.
 
 ### Build from Source
 

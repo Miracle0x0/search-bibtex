@@ -1,7 +1,15 @@
-import { builtinPaperSources, type SearchPreferences } from "./types.js";
+import type { PaperSource, SearchPreferences } from "./types.js";
+
+export const defaultSourcePriority: PaperSource[] = [
+  "dblp",
+  "arxiv",
+  "crossref",
+  "openalex",
+  "doi"
+];
 
 export const defaultSearchPreferences: SearchPreferences = {
-  sourcePriority: [...builtinPaperSources],
+  sourcePriority: [...defaultSourcePriority],
   weights: {
     title: 0.45,
     author: 0.2,

@@ -5,12 +5,25 @@ export {
   defaultSearchPreferences,
   defaultSearchTimeoutMs,
   defaultSearchTimeoutSeconds,
+  defaultSourcePriority,
+  isValidEmail,
   loadConfig,
   loadResolvedAppConfig,
+  mergeCredentials,
+  readEnvCredentials,
   resolveAppConfig,
   resolveConfigPath,
   validateSourcePriority
 } from "./config.js";
+export {
+  createSearchSession,
+  HttpRequestError,
+  SearchSession
+} from "./http.js";
+export type {
+  RetryPolicy,
+  SearchSessionOptions
+} from "./http.js";
 export {
   fetchBibtexForRecord,
   fetchDblpBibtex,
@@ -57,10 +70,12 @@ export {
   mergeSearchPreferences,
   normalizeArxivFeed,
   normalizeDblpHits,
+  normalizeDblpSparqlBindings,
   createSearchSourceRegistry,
   searchBibtex
 } from "./search.js";
 export type {
+  HttpErrorKind,
   PaperSource,
   PdfDocumentSnapshot,
   PdfMetadataCandidate,
@@ -71,7 +86,8 @@ export type {
   SearchResponse,
   SearchResult,
   SearchSourceError,
-  SortWeights
+  SortWeights,
+  SourceCredentials
 } from "./types.js";
 export type {
   AppConfig,

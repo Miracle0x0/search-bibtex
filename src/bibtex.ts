@@ -58,14 +58,17 @@ export async function fetchBibtexForRecordWithFallback(
   const warnings: SearchSourceError[] = [];
 
   if (record.source === "dblp" && record.sourceId) {
-    try {
-      return {
-        bibtex: await fetchDblpBibtex(record.sourceId, fetcher, options),
-        warnings
-      };
-    } catch (error) {
-      rethrowIfAborted(error, options.signal);
-      warnings.push(toSourceError("dblp", record.title, error));
+    const dblpBlocked = options.session?.getBlockedHostError("dblp.org");
+    if (dblpBlocked?.kind !== "bot-challenge") {
+      try {
+        return {
+          bibtex: await fetchDblpBibtex(record.sourceId, fetcher, options),
+          warnings
+        };
+      } catch (error) {
+        rethrowIfAborted(error, options.signal);
+        warnings.push(toSourceError("dblp", record.title, error));
+      }
     }
   }
 
@@ -94,10 +97,13 @@ export async function fetchDoiBibtex(
 ): Promise<string> {
   const normalizedDoi = normalizeDoi(doi);
   const url = `https://doi.org/${encodeURIComponent(normalizedDoi)}`;
-  return validateFetchedBibtex(
-    await fetchText(fetcher, url, "application/x-bibtex", options),
+  const fetchEntry = async (signal: AbortSignal | undefined) => validateFetchedBibtex(
+    await fetchText(fetcher, url, "application/x-bibtex", { ...options, signal }),
     url
   );
+  return options.session
+    ? options.session.getOrFetchBibtex(`doi:${normalizedDoi}`, options.signal, fetchEntry)
+    : fetchEntry(options.signal);
 }
 
 export async function fetchDblpBibtex(
@@ -105,12 +111,15 @@ export async function fetchDblpBibtex(
   fetcher: FetchLike,
   options: FetchRequestOptions = {}
 ): Promise<string> {
-  const key = sourceId.replace(/^https:\/\/dblp\.org\/rec\//, "").replace(/\.bib$/i, "");
+  const key = sourceId.replace(/^https?:\/\/dblp\.org\/rec\//i, "").replace(/\.bib$/i, "");
   const url = `https://dblp.org/rec/${key}.bib`;
-  return validateFetchedBibtex(
-    await fetchText(fetcher, url, "application/x-bibtex", options),
+  const fetchEntry = async (signal: AbortSignal | undefined) => validateFetchedBibtex(
+    await fetchText(fetcher, url, "application/x-bibtex", { ...options, signal }),
     url
   );
+  return options.session
+    ? options.session.getOrFetchBibtex(`dblp:${key}`, options.signal, fetchEntry)
+    : fetchEntry(options.signal);
 }
 
 export function validateFetchedBibtex(raw: string, url: string, status?: number): string {

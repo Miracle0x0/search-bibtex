@@ -5,10 +5,16 @@ import nodePath from "node:path";
 
 import { parse as parseToml, type TomlTable } from "smol-toml";
 
-import { builtinPaperSources, type PaperSource, type SearchPreferences, type SortWeights } from "./types.js";
+import {
+  builtinPaperSources,
+  type PaperSource,
+  type SearchPreferences,
+  type SortWeights,
+  type SourceCredentials
+} from "./types.js";
 import { defaultSearchParallel, defaultSearchPreferences, defaultSearchTimeoutSeconds } from "./defaults.js";
 
-export { defaultSearchParallel, defaultSearchPreferences, defaultSearchTimeoutMs, defaultSearchTimeoutSeconds } from "./defaults.js";
+export { defaultSearchParallel, defaultSearchPreferences, defaultSearchTimeoutMs, defaultSearchTimeoutSeconds, defaultSourcePriority } from "./defaults.js";
 
 export interface SearchConfigInput {
   sourcePriority?: PaperSource[];
@@ -20,6 +26,7 @@ export interface SearchConfigInput {
 
 export interface AppConfig {
   search?: SearchConfigInput;
+  credentials?: SourceCredentials;
   sources?: CustomSourceConfig[];
 }
 
@@ -33,6 +40,7 @@ export interface ResolvedAppConfig {
   configPath: string;
   configLoaded: boolean;
   search: ResolvedSearchConfig;
+  credentials: SourceCredentials;
   sources: CustomSourceConfig[];
 }
 
@@ -45,11 +53,15 @@ export interface LoadedAppConfig {
 export interface LoadConfigOptions {
   configPath?: string;
   cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  credentialOverrides?: SourceCredentials;
 }
 
 export interface ResolveAppConfigOptions {
   configPath?: string;
   configLoaded?: boolean;
+  env?: NodeJS.ProcessEnv;
+  credentialOverrides?: SourceCredentials;
 }
 
 export interface CustomSourceConfig {
@@ -100,7 +112,8 @@ export const defaultConfigToml = `[search]
 limit = 10
 timeout_seconds = 30
 parallel = true
-source_priority = ["dblp", "arxiv", "crossref", "openalex", "doi", "semantic-scholar"]
+source_priority = ["dblp", "arxiv", "crossref", "openalex", "doi"]
+# Add "semantic-scholar" above after configuring semantic_scholar_api_key below.
 
 [search.weights]
 title = 0.45
@@ -108,6 +121,12 @@ author = 0.20
 year = 0.10
 identifier = 0.20
 source = 0.05
+
+[credentials]
+# openalex_api_key = ""
+# semantic_scholar_api_key = ""
+# crossref_mailto = ""
+# crossref_plus_api_token = ""
 `;
 
 export function resolveConfigPath(configPath?: string, cwd = process.cwd()): string {
@@ -149,7 +168,9 @@ export async function loadResolvedAppConfig(options: LoadConfigOptions = {}): Pr
   const loaded = await loadConfig(options);
   return resolveAppConfig(loaded.config, {
     configPath: loaded.configPath,
-    configLoaded: loaded.configLoaded
+    configLoaded: loaded.configLoaded,
+    env: options.env ?? process.env,
+    credentialOverrides: options.credentialOverrides
   });
 }
 
@@ -163,6 +184,21 @@ export function resolveAppConfig(config: AppConfig = {}, options: ResolveAppConf
   validateSourcePriority(sourcePriority, availableSources, options.configPath);
 
   const timeoutSeconds = config.search?.timeoutSeconds ?? defaultSearchTimeoutSeconds;
+  const envCredentials = options.env ? readEnvCredentials(options.env, { validate: false }) : undefined;
+  const credentials = mergeCredentials(
+    config.credentials,
+    envCredentials,
+    options.credentialOverrides
+  );
+  if (credentials.crossrefMailto !== undefined && !isValidEmail(credentials.crossrefMailto)) {
+    if (trimToUndefined(options.credentialOverrides?.crossrefMailto) !== undefined) {
+      throw new ConfigError("--crossref-mailto: expected a valid email address");
+    }
+    if (trimToUndefined(envCredentials?.crossrefMailto) !== undefined) {
+      throw new ConfigError("CROSSREF_MAILTO: expected a valid email address");
+    }
+    throw configFieldError("credentials.crossref_mailto", "expected a valid email address", options.configPath);
+  }
   return {
     configPath: options.configPath ?? resolveConfigPath(),
     configLoaded: options.configLoaded ?? false,
@@ -177,6 +213,7 @@ export function resolveAppConfig(config: AppConfig = {}, options: ResolveAppConf
       timeoutSeconds,
       timeoutMs: timeoutSeconds * 1000
     },
+    credentials,
     sources
   };
 }
@@ -190,10 +227,11 @@ export function parseConfigToml(text: string, configPath?: string): AppConfig {
   }
 
   const root = requireRecord(document, "config", configPath);
-  assertKnownKeys(root, ["search", "sources"], "config", configPath);
+  assertKnownKeys(root, ["search", "credentials", "sources"], "config", configPath);
 
   return {
     search: parseSearchConfig(optionalRecord(root.search, "search", configPath), configPath),
+    credentials: parseCredentialsConfig(optionalRecord(root.credentials, "credentials", configPath), configPath),
     sources: parseSources(root.sources, configPath)
   };
 }
@@ -222,6 +260,91 @@ function parseSearchConfig(rawSearch: Record<string, unknown> | undefined, confi
     sourcePriority: optionalStringArray(rawSearch.source_priority, "search.source_priority", configPath),
     weights: parseWeightsConfig(optionalRecord(rawSearch.weights, "search.weights", configPath), configPath)
   };
+}
+
+function parseCredentialsConfig(
+  rawCredentials: Record<string, unknown> | undefined,
+  configPath?: string
+): SourceCredentials | undefined {
+  if (!rawCredentials) {
+    return undefined;
+  }
+  assertKnownKeys(
+    rawCredentials,
+    ["openalex_api_key", "semantic_scholar_api_key", "crossref_mailto", "crossref_plus_api_token"],
+    "credentials",
+    configPath
+  );
+
+  const crossrefMailto = optionalTrimmedString(rawCredentials.crossref_mailto, "credentials.crossref_mailto", configPath);
+
+  return {
+    openalexApiKey: optionalTrimmedString(rawCredentials.openalex_api_key, "credentials.openalex_api_key", configPath),
+    semanticScholarApiKey: optionalTrimmedString(
+      rawCredentials.semantic_scholar_api_key,
+      "credentials.semantic_scholar_api_key",
+      configPath
+    ),
+    crossrefMailto,
+    crossrefPlusApiToken: optionalTrimmedString(
+      rawCredentials.crossref_plus_api_token,
+      "credentials.crossref_plus_api_token",
+      configPath
+    )
+  };
+}
+
+export function isValidEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
+export function readEnvCredentials(
+  env: NodeJS.ProcessEnv = process.env,
+  options: { validate?: boolean } = {}
+): SourceCredentials {
+  const validate = options.validate ?? true;
+  const crossrefMailto = trimToUndefined(env.CROSSREF_MAILTO);
+  if (validate && crossrefMailto !== undefined && !isValidEmail(crossrefMailto)) {
+    throw new ConfigError("CROSSREF_MAILTO: expected a valid email address");
+  }
+
+  return {
+    openalexApiKey: trimToUndefined(env.OPENALEX_API_KEY),
+    semanticScholarApiKey: trimToUndefined(env.SEMANTIC_SCHOLAR_API_KEY),
+    crossrefMailto,
+    crossrefPlusApiToken: trimToUndefined(env.CROSSREF_PLUS_API_TOKEN)
+  };
+}
+
+export function mergeCredentials(...layers: Array<SourceCredentials | undefined>): SourceCredentials {
+  const merged: SourceCredentials = {};
+  for (const layer of layers) {
+    if (!layer) continue;
+    const openalexApiKey = trimToUndefined(layer.openalexApiKey);
+    const semanticScholarApiKey = trimToUndefined(layer.semanticScholarApiKey);
+    const crossrefMailto = trimToUndefined(layer.crossrefMailto);
+    const crossrefPlusApiToken = trimToUndefined(layer.crossrefPlusApiToken);
+    if (openalexApiKey !== undefined) merged.openalexApiKey = openalexApiKey;
+    if (semanticScholarApiKey !== undefined) merged.semanticScholarApiKey = semanticScholarApiKey;
+    if (crossrefMailto !== undefined) merged.crossrefMailto = crossrefMailto;
+    if (crossrefPlusApiToken !== undefined) merged.crossrefPlusApiToken = crossrefPlusApiToken;
+  }
+  return merged;
+}
+
+function trimToUndefined(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function optionalTrimmedString(value: unknown, fieldPath: string, configPath?: string): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "string") {
+    throw configFieldError(fieldPath, "expected a string", configPath);
+  }
+  return trimToUndefined(value);
 }
 
 function parseWeightsConfig(rawWeights: Record<string, unknown> | undefined, configPath?: string): Partial<SortWeights> | undefined {

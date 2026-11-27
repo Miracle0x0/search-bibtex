@@ -197,6 +197,70 @@ describe("BibTeX refinement", () => {
 
     expect(result.text).toBe(raw);
   });
+
+  it("still searches beyond the top 6 candidates during non-interactive update when early BibTeX fetches fail", async () => {
+    const input = [
+      "@article{fallback2024,",
+      "  author = {Example, Alice},",
+      "  title = {Fallback Test Paper},",
+      "  year = {2024}",
+      "}",
+      ""
+    ].join("\n");
+
+    const fetchedBibIds: string[] = [];
+    const result = await refineBibtexDocument(input, {
+      customSources: [{
+        name: "mock-source",
+        kind: "http-json",
+        enabled: true,
+        search: { url: "https://example.test/search?q={title}" },
+        response: {
+          itemsPath: "items",
+          fields: { sourceId: "id", title: "title", authors: "authors", year: "year" }
+        },
+        bibtex: {
+          strategy: "url",
+          urlTemplate: "https://example.test/bib/{sourceId}",
+          accept: "application/x-bibtex"
+        }
+      }],
+      preferences: {
+        sourcePriority: ["mock-source"],
+        limit: 10
+      },
+      fetcher: async (urlInput) => {
+        const url = String(urlInput);
+        if (url.startsWith("https://example.test/search")) {
+          return jsonResponse({
+            items: Array.from({ length: 8 }, (_, index) => ({
+              id: `item-${index + 1}`,
+              title: "Fallback Test Paper",
+              authors: ["Alice Example"],
+              year: 2024
+            }))
+          });
+        }
+        if (url.startsWith("https://example.test/bib/")) {
+          const id = url.split("/").at(-1)!;
+          fetchedBibIds.push(id);
+          if (id !== "item-7") {
+            return new Response("Not Found", { status: 404 });
+          }
+          return new Response("@article{seventh,\n  title = {Fallback Test Paper Seventh},\n  author = {Example, Alice},\n  year = {2024}\n}", {
+            status: 200,
+            headers: { "content-type": "application/x-bibtex" }
+          });
+        }
+        throw new Error(`Unexpected URL ${url}`);
+      }
+    });
+
+    expect(fetchedBibIds).toEqual(["item-1", "item-2", "item-3", "item-4", "item-5", "item-6", "item-7"]);
+    expect(result.entries[0].updated).toBe(true);
+    expect(result.text).toContain("@article{fallback2024,");
+    expect(result.text).toContain("Fallback Test Paper Seventh");
+  });
 });
 
 async function fakeFetch(input: RequestInfo | URL): Promise<Response> {

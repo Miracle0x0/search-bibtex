@@ -9,6 +9,26 @@
     <html:ol id="search-bibtex-source-list"/>
   </html:fieldset>
   <html:fieldset class="search-bibtex-card">
+    <html:legend data-l10n-id="search-bibtex-credentials"/>
+    <html:p class="search-bibtex-help" data-l10n-id="search-bibtex-credentials-help"/>
+    <html:div class="search-bibtex-credentials-grid">
+      <html:label for="search-bibtex-openalex-api-key" data-l10n-id="search-bibtex-openalex-api-key"/>
+      <html:input id="search-bibtex-openalex-api-key" name="openalexApiKey" type="password" autocomplete="off" data-l10n-id="search-bibtex-openalex-api-key-input"/>
+      <html:label for="search-bibtex-semantic-scholar-api-key" data-l10n-id="search-bibtex-semantic-scholar-api-key"/>
+      <html:input id="search-bibtex-semantic-scholar-api-key" name="semanticScholarApiKey" type="password" autocomplete="off" data-l10n-id="search-bibtex-semantic-scholar-api-key-input"/>
+      <html:label for="search-bibtex-crossref-mailto" data-l10n-id="search-bibtex-crossref-mailto"/>
+      <html:input id="search-bibtex-crossref-mailto" name="crossrefMailto" type="email" autocomplete="off" data-l10n-id="search-bibtex-crossref-mailto-input"/>
+      <html:label for="search-bibtex-crossref-plus-api-token" data-l10n-id="search-bibtex-crossref-plus-api-token"/>
+      <html:input id="search-bibtex-crossref-plus-api-token" name="crossrefPlusApiToken" type="password" autocomplete="off" data-l10n-id="search-bibtex-crossref-plus-api-token-input"/>
+    </html:div>
+    <html:p class="search-bibtex-check-row">
+      <html:label>
+        <html:input name="showApiKeys" type="checkbox"/>
+        <html:span data-l10n-id="search-bibtex-show-api-keys"/>
+      </html:label>
+    </html:p>
+  </html:fieldset>
+  <html:fieldset class="search-bibtex-card">
     <html:legend data-l10n-id="search-bibtex-search-behavior"/>
     <html:div class="search-bibtex-grid">
       <html:label for="search-bibtex-limit" data-l10n-id="search-bibtex-limit"/>

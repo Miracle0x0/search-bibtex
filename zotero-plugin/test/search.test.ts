@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { formatBibtexText, itemMetadata, searchItem } from "../src/search.js";
-import { defaultSettings, readSettings, resetSettings, saveSettings } from "../src/settings.js";
+import {
+  defaultCredentialsSettings,
+  defaultSettings,
+  readSettings,
+  resetSettings,
+  saveSettings
+} from "../src/settings.js";
 
 function item(fields: Record<string, string>) {
   return {
@@ -37,7 +43,7 @@ describe("Zotero library search", () => {
   it("runs the shared search and ranking and retains errors alongside usable BibTeX", async () => {
     const fetcher: typeof fetch = async url => {
       switch (new URL(String(url)).hostname) {
-        case "export.arxiv.org": return new Response("", { status: 429 });
+        case "export.arxiv.org": return new Response("", { status: 429, headers: { "Retry-After": "60" } });
         case "api.crossref.org": return Response.json({ message: { items: [
           { title: ["Another work"] },
           { title: ["A paper"], author: [{ given: "Ada", family: "Lovelace" }], issued: { "date-parts": [[2024]] } }
@@ -52,6 +58,39 @@ describe("Zotero library search", () => {
     expect(results.map(result => result.title)).toEqual(["A paper", "Another work"]);
     expect(formatBibtexText(results[0].bibtex)).toContain("author = {Ada Lovelace}");
     expect(sourceErrors).toEqual([expect.objectContaining({ source: "arxiv", status: 429 })]);
+  });
+
+  it("forwards configured API credentials to OpenAlex, Semantic Scholar, and Crossref", async () => {
+    const requests = new Map<string, { url: URL; headers: Headers }>();
+    const fetcher: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      requests.set(url.hostname, { url, headers: new Headers(init?.headers) });
+      switch (url.hostname) {
+        case "api.crossref.org": return Response.json({ message: { items: [] } });
+        case "api.openalex.org": return Response.json({ results: [] });
+        case "api.semanticscholar.org": return Response.json({ data: [] });
+        default: throw new Error(`Unexpected URL ${url}`);
+      }
+    };
+
+    await searchItem(item({ title: "A paper", year: "2024" }), new AbortController().signal, {
+      settings: {
+        ...defaultSettings,
+        sourcePriority: ["crossref", "openalex", "semantic-scholar"],
+        credentials: {
+          openalexApiKey: " oa-key ",
+          semanticScholarApiKey: " s2-key ",
+          crossrefMailto: " user@example.org ",
+          crossrefPlusApiToken: " plus-token "
+        }
+      },
+      fetcher
+    });
+
+    expect(requests.get("api.crossref.org")?.url.searchParams.get("mailto")).toBe("user@example.org");
+    expect(requests.get("api.crossref.org")?.headers.get("crossref-plus-api-token")).toBe("Bearer plus-token");
+    expect(requests.get("api.openalex.org")?.headers.get("authorization")).toBe("Bearer oa-key");
+    expect(requests.get("api.semanticscholar.org")?.headers.get("x-api-key")).toBe("s2-key");
   });
 
   it("cancels active requests when the search window closes", async () => {
@@ -69,6 +108,26 @@ describe("Zotero library search", () => {
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
     expect(signals.every(signal => signal.aborted)).toBe(true);
+  });
+
+  it("aborts immediately during 429 backoff sleep when the window closes", async () => {
+    const controller = new AbortController();
+    let calls = 0;
+    const fetcher: typeof fetch = async () => {
+      calls += 1;
+      return new Response("slow down", { status: 429, headers: { "Retry-After": "2" } });
+    };
+
+    const start = Date.now();
+    const pending = searchItem(item({ title: "A paper" }), controller.signal, {
+      settings: { ...defaultSettings, sourcePriority: ["crossref"], timeoutSeconds: 10 },
+      fetcher
+    });
+
+    setTimeout(() => controller.abort(), 20);
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(Date.now() - start).toBeLessThan(300);
+    expect(calls).toBe(1);
   });
 
   it.each([true, false])("applies the configured timeout with parallel=%s", async parallel => {
@@ -117,6 +176,7 @@ describe("Zotero library search", () => {
       limit: 5,
       timeoutSeconds: 15,
       parallel: false,
+      credentials: { ...defaultCredentialsSettings },
       update: {
         mode: "overwrite",
         updateItemType: true,
@@ -129,6 +189,12 @@ describe("Zotero library search", () => {
       limit: 3,
       timeoutSeconds: 10,
       parallel: true,
+      credentials: {
+        openalexApiKey: "oa-123",
+        semanticScholarApiKey: "s2-456",
+        crossrefMailto: "user@example.org",
+        crossrefPlusApiToken: "plus-789"
+      },
       update: {
         mode: "fill-empty",
         updateItemType: false,
@@ -140,6 +206,12 @@ describe("Zotero library search", () => {
       limit: 3,
       timeoutSeconds: 10,
       parallel: true,
+      credentials: {
+        openalexApiKey: "oa-123",
+        semanticScholarApiKey: "s2-456",
+        crossrefMailto: "user@example.org",
+        crossrefPlusApiToken: "plus-789"
+      },
       update: {
         mode: "fill-empty",
         updateItemType: false,
@@ -150,12 +222,17 @@ describe("Zotero library search", () => {
     resetSettings(prefs);
     expect(readSettings(prefs)).toEqual(defaultSettings);
 
-    // Partial update object fills missing update sub-fields with defaults
+    // Partial update & credentials objects fill missing sub-fields with defaults
     store.set("extensions.zotero.search-bibtex.searchSettings", JSON.stringify({
+      credentials: { openalexApiKey: "  oa-trimmed  " },
       update: { mode: "fill-empty" }
     }));
     expect(readSettings(prefs)).toEqual({
       ...defaultSettings,
+      credentials: {
+        ...defaultCredentialsSettings,
+        openalexApiKey: "oa-trimmed"
+      },
       update: {
         mode: "fill-empty",
         updateItemType: true,
@@ -174,6 +251,9 @@ describe("Zotero library search", () => {
       JSON.stringify({ limit: 1.5 }),
       JSON.stringify({ timeoutSeconds: -2 }),
       JSON.stringify({ parallel: "true" }),
+      JSON.stringify({ credentials: "bad" }),
+      JSON.stringify({ credentials: { openalexApiKey: 123 } }),
+      JSON.stringify({ credentials: { crossrefMailto: "not-an-email" } }),
       JSON.stringify({ update: "bad" }),
       JSON.stringify({ update: [] }),
       JSON.stringify({ update: { mode: "replace-all" } }),

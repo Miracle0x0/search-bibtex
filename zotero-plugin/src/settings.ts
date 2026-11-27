@@ -1,6 +1,23 @@
 import { defaultSearchParallel, defaultSearchPreferences, defaultSearchTimeoutSeconds } from "../../src/defaults.js";
+import { builtinPaperSources } from "../../src/types.js";
+
+export const allBuiltinSources: readonly string[] = [...builtinPaperSources];
 
 export type UpdateMode = "overwrite" | "fill-empty";
+
+export interface CredentialsSettings {
+  openalexApiKey: string;
+  semanticScholarApiKey: string;
+  crossrefMailto: string;
+  crossrefPlusApiToken: string;
+}
+
+export const defaultCredentialsSettings: CredentialsSettings = {
+  openalexApiKey: "",
+  semanticScholarApiKey: "",
+  crossrefMailto: "",
+  crossrefPlusApiToken: ""
+};
 
 export interface UpdateSettings {
   mode: UpdateMode;
@@ -19,6 +36,7 @@ export interface SearchSettings {
   limit: number;
   timeoutSeconds: number;
   parallel: boolean;
+  credentials: CredentialsSettings;
   update: UpdateSettings;
 }
 
@@ -27,6 +45,7 @@ export const defaultSettings: SearchSettings = {
   limit: defaultSearchPreferences.limit,
   timeoutSeconds: defaultSearchTimeoutSeconds,
   parallel: defaultSearchParallel,
+  credentials: { ...defaultCredentialsSettings },
   update: { ...defaultUpdateSettings }
 };
 
@@ -73,12 +92,45 @@ function normalizeUpdateSettings(raw: unknown): UpdateSettings {
   return { mode, updateItemType, updateCitationKey };
 }
 
+function normalizeCredentialsSettings(raw: unknown): CredentialsSettings {
+  if (raw === undefined) {
+    return { ...defaultCredentialsSettings };
+  }
+  if (!isPlainObject(raw)) {
+    throw new Error("Invalid search settings: credentials must be an object.");
+  }
+
+  const readString = (key: keyof CredentialsSettings): string => {
+    const value = raw[key];
+    if (value === undefined) {
+      return "";
+    }
+    if (typeof value !== "string") {
+      throw new Error(`Invalid search settings: credentials.${key} must be a string.`);
+    }
+    return value.trim();
+  };
+
+  const crossrefMailto = readString("crossrefMailto");
+  if (crossrefMailto && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(crossrefMailto)) {
+    throw new Error("Invalid search settings: credentials.crossrefMailto must be a valid email address.");
+  }
+
+  return {
+    openalexApiKey: readString("openalexApiKey"),
+    semanticScholarApiKey: readString("semanticScholarApiKey"),
+    crossrefMailto,
+    crossrefPlusApiToken: readString("crossrefPlusApiToken")
+  };
+}
+
 export function readSettings(prefs: ZoteroPrefs): SearchSettings {
   const saved = prefs.get(pref, true);
   if (saved === undefined) {
     return {
       ...defaultSettings,
       sourcePriority: [...defaultSettings.sourcePriority],
+      credentials: { ...defaultCredentialsSettings },
       update: { ...defaultUpdateSettings }
     };
   }
@@ -132,6 +184,7 @@ export function readSettings(prefs: ZoteroPrefs): SearchSettings {
     limit,
     timeoutSeconds,
     parallel,
+    credentials: normalizeCredentialsSettings(parsed.credentials),
     update: normalizeUpdateSettings(parsed.update)
   };
 }

@@ -2,9 +2,10 @@
 
 `search-bibtex` resolves search settings in the following priority order (highest first):
 
-1. CLI flags (such as `--limit`, `--timeout`, `--source-priority`, `--weights`, `--parallel`, and `--no-parallel`).
-2. Your TOML configuration file.
-3. Built-in defaults.
+1. CLI flags (such as `--limit`, `--timeout`, `--source-priority`, `--weights`, `--parallel`, `--no-parallel`, and credential flags).
+2. Environment variables (`OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY`, `CROSSREF_MAILTO`, `CROSSREF_PLUS_API_TOKEN`) for API credentials.
+3. Your TOML configuration file.
+4. Built-in defaults.
 
 By default, the CLI looks for `~/.config/search-bibtex/config.toml`. If no file exists at that default location, it silently falls back to the built-in defaults. If you explicitly pass `--config <path>` and that file is missing or unreadable, the command exits with an error.
 
@@ -24,7 +25,8 @@ The generated template matches the built-in defaults:
 limit = 10
 timeout_seconds = 30
 parallel = true
-source_priority = ["dblp", "arxiv", "crossref", "openalex", "doi", "semantic-scholar"]
+source_priority = ["dblp", "arxiv", "crossref", "openalex", "doi"]
+# Add "semantic-scholar" above after configuring semantic_scholar_api_key below.
 
 [search.weights]
 title = 0.45
@@ -32,6 +34,12 @@ author = 0.20
 year = 0.10
 identifier = 0.20
 source = 0.05
+
+[credentials]
+# openalex_api_key = ""
+# semantic_scholar_api_key = ""
+# crossref_mailto = ""
+# crossref_plus_api_token = ""
 ```
 
 ## Search Settings
@@ -39,9 +47,9 @@ source = 0.05
 | TOML key | CLI override | Default | Description |
 |---|---|---|---|
 | `search.limit` | `--limit <count>` | `10` | Maximum number of ranked candidates to return. |
-| `search.timeout_seconds` | `--timeout <seconds>` | `30` | Timeout in seconds. Applies per request in parallel mode, or to the entire search stage in serial mode. |
+| `search.timeout_seconds` | `--timeout <seconds>` | `30` | Timeout in seconds. In parallel mode, applies to each source search and each candidate BibTeX fetch operation (including queueing, backoff, and retries); in serial mode, applies to the entire search and BibTeX retrieval stage. |
 | `search.parallel` | `--parallel` / `--no-parallel` | `true` | Whether to query sources concurrently. |
-| `search.source_priority` | `--source-priority <sources>` | `["dblp", "arxiv", "crossref", "openalex", "doi", "semantic-scholar"]` | Which sources to query, and in what priority order. |
+| `search.source_priority` | `--source-priority <sources>` | `["dblp", "arxiv", "crossref", "openalex", "doi"]` | Which sources to query, and in what priority order. |
 
 Built-in sources:
 
@@ -54,7 +62,22 @@ doi
 semantic-scholar
 ```
 
+`semantic-scholar` is omitted from the default `source_priority` because unauthenticated requests hit shared-pool HTTP 429 limits; add it once you configure `semantic_scholar_api_key`.
+
 `source_priority` can include any enabled custom source name alongside built-in sources. Referencing an unknown or disabled source raises a configuration error instead of being silently ignored.
+
+## API Credentials and Polite Pool
+
+Configure optional API keys and contact emails to move out of congested anonymous pools and prevent HTTP 429 errors:
+
+| TOML key | Environment variable | CLI override | How it is sent |
+|---|---|---|---|
+| `credentials.openalex_api_key` | `OPENALEX_API_KEY` | `--openalex-api-key <key>` | `Authorization: Bearer <key>` header (grants dedicated `$1/day` budget & 30 req/s). |
+| `credentials.semantic_scholar_api_key` | `SEMANTIC_SCHOLAR_API_KEY` | `--semantic-scholar-api-key <key>` | `x-api-key` header (grants dedicated `1 req/s` quota). |
+| `credentials.crossref_mailto` | `CROSSREF_MAILTO` | `--crossref-mailto <email>` | Crossref `mailto` query param + `User-Agent` (enters the Polite Pool). |
+| `credentials.crossref_plus_api_token` | `CROSSREF_PLUS_API_TOKEN` | `--crossref-plus-api-token <token>` | `Crossref-Plus-API-Token: Bearer <token>` header (paid Metadata Plus tier). |
+
+Credentials are always merged in `TOML < environment variables < CLI flags` order, and secret keys/tokens are sent only in HTTP headers rather than query strings.
 
 ## Ranking Weights
 

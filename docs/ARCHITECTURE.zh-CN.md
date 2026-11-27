@@ -33,10 +33,10 @@ pdf.ts / metadata.ts / bibtex-file.ts    zotero-plugin/src/search.ts
 | `config.ts` / `defaults.ts` | 负责 CLI 的 TOML 解析与配置校验，同时维护 CLI 和 Zotero 插件共用的内置默认值。 |
 | `pdf.ts` | 读取本地 PDF 文件，提取前若干页的文本快照。 |
 | `metadata.ts` / `queries.ts` | 从 PDF 快照抽取元数据，并根据 DOI、arXiv 编号、标题和作者生成标准化检索查询。 |
-| `http.ts` | 封装 JSON/文本请求，校验响应格式（识别 HTML 验证页等异常内容），并在错误对象中保留 HTTP 状态码与原因。 |
+| `http.ts` | 封装 JSON/文本请求，提供 `SearchSession` 按域名并发与频率限制、遵循 `Retry-After` 的瞬时 429/503 重试、最多 20 跳的手动重定向检查（当调用方传入的 `fetcher` 能返回可读的 3xx 响应——如 Node.js `fetch` 与 Zotero 宿主桥——可在跳转前检查目标域名冷却并按协议、主机、端口完整源清理凭证；若库调用方传入返回 `opaqueredirect` 的普通浏览器 `fetch`，带敏感凭证请求会被直接拒绝，无敏感凭证请求则在剥离源限定头后交给浏览器自动跳转，此时无法在到达目标前执行冷却检查）、会话级熔断（人机挑战、OpenAlex 每日额度耗尽、无 Key 的 Semantic Scholar 429）、BibTeX 去重缓存及分类错误。 |
 | `source.ts` | 定义内置来源和自定义来源共同遵循的检索接口。 |
 | `custom-source.ts` | 实现声明式 `http-json` 自定义来源，包括 JSON 路径解析与可配置的 BibTeX 获取策略。 |
-| `search.ts` | 编排并行或串行多源检索、归一化记录、排序候选，并在外部 BibTeX 接口异常时按规则降级生成 BibTeX。 |
+| `search.ts` | 编排并行或串行多源检索（含 DBLP 遇到验证页时自动回退官方 `sparql.dblp.org`、OpenAlex 优先走 0 消耗 DOI 单实体查询）、归一化记录、排序候选，并分批抓取 BibTeX 与降级生成。 |
 | `ranking.ts` | 按标题、作者、年份、标识符和来源优先级计算综合得分。 |
 | `bibtex.ts` | 从 DBLP/DOI 获取并校验 BibTeX，或基于结构化记录生成 BibTeX。 |
 | `bibtex-file.ts` | 解析现有 `.bib` 文件、检索更新候选，并在保留原 citation key 的前提下重写条目。 |
@@ -48,7 +48,7 @@ pdf.ts / metadata.ts / bibtex-file.ts    zotero-plugin/src/search.ts
 
 ## 搜索来源
 
-内置来源列表（同时也是默认优先级顺序）：
+内置来源列表（前五项为默认启用的 `sourcePriority`，`semantic-scholar` 可在配置 API Key 后启用）：
 
 ```text
 dblp
@@ -63,7 +63,7 @@ semantic-scholar
 
 新增一个内置来源时，需要同步修改以下位置：
 
-1. `src/types.ts` 中的 `builtinPaperSources`（运行时默认值与校验逻辑会自动引用该列表）。
+1. `src/types.ts` 中的 `builtinPaperSources`（配置校验与 Zotero 完整来源列表会自动引用该列表），以及按需更新 `src/defaults.ts` 中的 `defaultSourcePriority`（决定是否默认启用）。
 2. `src/config.ts` 中的 `defaultConfigToml` 模板。
 3. `src/search.ts` 中的查询、归一化与来源注册逻辑。
 4. 如有专用 BibTeX 接口，补充 `src/bibtex.ts` 中的抓取逻辑。
@@ -89,7 +89,7 @@ semantic-scholar
 
 Zotero 插件将特权宿主调用与纯前端逻辑做了清晰拆分：
 
-- **`zotero-plugin/addon/bootstrap.js`**：注册文献库右键菜单与设置面板、管理弹窗生命周期，并提供特权宿主桥接——包括调用 Zotero 内置 BibTeX Translator（`libraryID: false, saveAttachments: false`）解析候选、通过未保存的 `Zotero.Item` 推演类型迁移与字段映射，以及在 `Zotero.DB.executeTransaction()` 中执行提交前冲突复核、事务写入、异常回滚和条件撤销。
+- **`zotero-plugin/addon/bootstrap.js`**：注册文献库右键菜单与设置面板、管理弹窗生命周期，并提供特权宿主桥接——包括通过匿名特权 `XMLHttpRequest({ mozAnon: true })` 配合 `LOAD_ANONYMOUS` 与 `nsIChannelEventSink.asyncOnChannelRedirect` 实现宿主 HTTP 请求（在 Zotero 8.0–10.* 上均确保 `credentials: "omit"` 不会携带站点 Cookie，同时提供逐跳手动重定向检查以避免 Gecko `fetch` 返回 `opaqueredirect` 后绕过目标域名冷却及跨源凭证清理）、调用 Zotero 内置 BibTeX Translator（`libraryID: false, saveAttachments: false`）解析候选、通过未保存的 `Zotero.Item` 推演类型迁移与字段映射，以及在 `Zotero.DB.executeTransaction()` 中执行提交前冲突复核、事务写入、异常回滚和条件撤销。
 - **`zotero-plugin/src/search.ts`**：将 Zotero 条目映射为共享的 `PdfMetadataCandidate` 模型，并把插件偏好设置和 `AbortSignal` 传入共享检索引擎。
 - **`zotero-plugin/src/update.ts`**：不依赖 Zotero 运行时的纯 TypeScript 更新规划模块，负责候选规范化、出版类型判定、`Extra` 按行合并、字段与创作者差异计算、冲突检测及逆向撤销规划。
 - **`zotero-plugin/src/settings.ts`**：读写 Zotero 首选项（向后兼容旧版配置与新增的 `update` 更新设置），与 CLI 的 TOML 配置彼此独立。

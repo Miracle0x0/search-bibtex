@@ -147,7 +147,17 @@
   gap: .55rem .9rem;
 }
 
+#search-bibtex-settings .search-bibtex-credentials-grid {
+  display: grid;
+  grid-template-columns: minmax(12rem, max-content) minmax(0, 1fr);
+  align-items: center;
+  gap: .55rem .9rem;
+}
+
 #search-bibtex-settings input[type="number"],
+#search-bibtex-settings input[type="password"],
+#search-bibtex-settings input[type="text"],
+#search-bibtex-settings input[type="email"],
 #search-bibtex-update-mode {
   padding: .3rem .5rem;
   border: 1px solid var(--sb-border);
@@ -160,6 +170,12 @@
   inline-size: 7rem;
   box-sizing: border-box;
   font-variant-numeric: tabular-nums;
+}
+
+#search-bibtex-settings .search-bibtex-credentials-grid input {
+  inline-size: 100%;
+  min-inline-size: 0;
+  box-sizing: border-box;
 }
 
 #search-bibtex-settings .search-bibtex-check-row,

@@ -11,10 +11,13 @@ import {
 import {
   defaultConfigToml,
   defaultSearchPreferences,
+  isValidEmail,
   loadResolvedAppConfig,
+  mergeCredentials,
   type ResolvedAppConfig
 } from "./config.js";
 import { formatBibtexText } from "./bibtex.js";
+import { createSearchSession } from "./http.js";
 import { buildMetadataCandidate, buildTitleMetadataCandidate, generateSearchQueries } from "./metadata.js";
 import { extractPdfDocumentSnapshot, searchBibtexFromPdf } from "./pdf.js";
 import { searchBibtex } from "./search.js";
@@ -30,7 +33,8 @@ import {
   type SearchResponse,
   type SearchResult,
   type SearchSourceError,
-  type SortWeights
+  type SortWeights,
+  type SourceCredentials
 } from "./types.js";
 
 export function createProgram(): Command {
@@ -69,31 +73,36 @@ export function createProgram(): Command {
       process.stdout.write(`${JSON.stringify({ metadata, queries }, null, 2)}\n`);
     });
 
-  program
-    .command("search")
-    .description("Extract local PDF metadata, search bibliographic sources, rank candidates, and choose interactively in a TTY.")
-    .argument("<pdf>", "Path to a local PDF file.")
-    .option("-c, --config <path>", "Path to a config.toml file.")
-    .option("-p, --pages <count>", "Number of leading pages to inspect.", parsePositiveInteger, 2)
-    .option("-l, --limit <count>", "Maximum ranked BibTeX candidates to return.", parsePositiveInteger)
-    .option(
-      "--source-priority <sources>",
-      "Comma-separated source priority, e.g. dblp,arxiv,crossref,openalex,doi."
-    )
-    .option(
-      "--weights <weights>",
-      "Comma-separated scoring weights, e.g. title=0.5,author=0.2,year=0.1,identifier=0.15,source=0.05."
-    )
-    .option("--parallel", "Search sources in parallel.")
-    .option("--no-parallel", "Search sources serially.")
-    .option("-t, --timeout <seconds>", "Maximum search stage duration in seconds.", parsePositiveInteger)
+  addCredentialOptions(
+    program
+      .command("search")
+      .description("Extract local PDF metadata, search bibliographic sources, rank candidates, and choose interactively in a TTY.")
+      .argument("<pdf>", "Path to a local PDF file.")
+      .option("-c, --config <path>", "Path to a config.toml file.")
+      .option("-p, --pages <count>", "Number of leading pages to inspect.", parsePositiveInteger, 2)
+      .option("-l, --limit <count>", "Maximum ranked BibTeX candidates to return.", parsePositiveInteger)
+      .option(
+        "--source-priority <sources>",
+        "Comma-separated source priority, e.g. dblp,arxiv,crossref,openalex,doi."
+      )
+      .option(
+        "--weights <weights>",
+        "Comma-separated scoring weights, e.g. title=0.5,author=0.2,year=0.1,identifier=0.15,source=0.05."
+      )
+      .option("--parallel", "Search sources in parallel.")
+      .option("--no-parallel", "Search sources serially.")
+      .option("-t, --timeout <seconds>", "Maximum search stage duration in seconds.", parsePositiveInteger)
+  )
     .action(async (pdf: string, options: SearchCommandOptions) => {
-      const config = await loadResolvedAppConfig({ configPath: options.config });
+      const cliCredentials = extractCliCredentials(options);
+      const config = await loadResolvedAppConfig({ configPath: options.config, credentialOverrides: cliCredentials });
+      const credentials = config.credentials;
       const response = await searchBibtexFromPdf(pdf, {
         pages: options.pages,
         parallel: options.parallel ?? config.search.parallel,
         timeoutMs: (options.timeout ?? config.search.timeoutSeconds) * 1000,
         preferences: buildSearchPreferences(options, config),
+        credentials,
         customSources: config.sources,
         onProgress: createSearchProgressReporter("search")
       });
@@ -113,37 +122,42 @@ export function createProgram(): Command {
       process.stdout.write(`${JSON.stringify(response, null, 2)}\n`);
     });
 
-  program
-    .command("update")
-    .description("Refresh an existing BibTeX file by fuzzy-matching titles and preserving citation keys.")
-    .argument("<bibtex>", "Path to a local BibTeX file.")
-    .option("-c, --config <path>", "Path to a config.toml file.")
-    .option("-o, --output <path>", "Write the updated BibTeX to a file.")
-    .option("-i, --in-place", "Overwrite the input BibTeX file.")
-    .option("-l, --limit <count>", "Maximum ranked BibTeX candidates to return.", parsePositiveInteger)
-    .option(
-      "--source-priority <sources>",
-      "Comma-separated source priority, e.g. dblp,arxiv,crossref,openalex,doi."
-    )
-    .option(
-      "--weights <weights>",
-      "Comma-separated scoring weights, e.g. title=0.5,author=0.2,year=0.1,identifier=0.15,source=0.05."
-    )
-    .option("--parallel", "Search sources in parallel.")
-    .option("--no-parallel", "Search sources serially.")
-    .option("-t, --timeout <seconds>", "Maximum search stage duration in seconds.", parsePositiveInteger)
+  addCredentialOptions(
+    program
+      .command("update")
+      .description("Refresh an existing BibTeX file by fuzzy-matching titles and preserving citation keys.")
+      .argument("<bibtex>", "Path to a local BibTeX file.")
+      .option("-c, --config <path>", "Path to a config.toml file.")
+      .option("-o, --output <path>", "Write the updated BibTeX to a file.")
+      .option("-i, --in-place", "Overwrite the input BibTeX file.")
+      .option("-l, --limit <count>", "Maximum ranked BibTeX candidates to return.", parsePositiveInteger)
+      .option(
+        "--source-priority <sources>",
+        "Comma-separated source priority, e.g. dblp,arxiv,crossref,openalex,doi."
+      )
+      .option(
+        "--weights <weights>",
+        "Comma-separated scoring weights, e.g. title=0.5,author=0.2,year=0.1,identifier=0.15,source=0.05."
+      )
+      .option("--parallel", "Search sources in parallel.")
+      .option("--no-parallel", "Search sources serially.")
+      .option("-t, --timeout <seconds>", "Maximum search stage duration in seconds.", parsePositiveInteger)
+  )
     .action(async (bibtexPath: string, options: UpdateBibtexCommandOptions) => {
       if (options.output && options.inPlace) {
         throw new Error("Use either --output or --in-place, not both.");
       }
 
-      const config = await loadResolvedAppConfig({ configPath: options.config });
+      const cliCredentials = extractCliCredentials(options);
+      const config = await loadResolvedAppConfig({ configPath: options.config, credentialOverrides: cliCredentials });
+      const credentials = config.credentials;
       const progress = createBibtexUpdateProgressReporter();
       let result: Awaited<ReturnType<typeof refineBibtexFile>> | undefined;
 
       try {
         result = await refineBibtexFile(bibtexPath, {
           preferences: buildSearchPreferences(options, config),
+          credentials,
           customSources: config.sources,
           parallel: options.parallel ?? config.search.parallel,
           timeoutMs: (options.timeout ?? config.search.timeoutSeconds) * 1000,
@@ -182,38 +196,43 @@ export function createProgram(): Command {
       process.stdout.write(result.text);
     });
 
-  program
-    .command("select")
-    .description("Search a local PDF and choose one BibTeX candidate interactively or by index.")
-    .argument("<pdf>", "Path to a local PDF file.")
-    .option("-c, --config <path>", "Path to a config.toml file.")
-    .option("-p, --pages <count>", "Number of leading pages to inspect.", parsePositiveInteger, 2)
-    .option("-l, --limit <count>", "Maximum ranked BibTeX candidates to return.", parsePositiveInteger)
-    .option("--select-index <index>", "Choose a result by 0-based index without interactive UI.", parseNonNegativeInteger)
-    .option(
-      "--format <format>",
-      "Output format for the selected result.",
-      parseOutputFormat,
-      "bibtex"
-    )
-    .option(
-      "--source-priority <sources>",
-      "Comma-separated source priority, e.g. dblp,arxiv,crossref,openalex,doi."
-    )
-    .option(
-      "--weights <weights>",
-      "Comma-separated scoring weights, e.g. title=0.5,author=0.2,year=0.1,identifier=0.15,source=0.05."
-    )
-    .option("--parallel", "Search sources in parallel.")
-    .option("--no-parallel", "Search sources serially.")
-    .option("-t, --timeout <seconds>", "Maximum search stage duration in seconds.", parsePositiveInteger)
+  addCredentialOptions(
+    program
+      .command("select")
+      .description("Search a local PDF and choose one BibTeX candidate interactively or by index.")
+      .argument("<pdf>", "Path to a local PDF file.")
+      .option("-c, --config <path>", "Path to a config.toml file.")
+      .option("-p, --pages <count>", "Number of leading pages to inspect.", parsePositiveInteger, 2)
+      .option("-l, --limit <count>", "Maximum ranked BibTeX candidates to return.", parsePositiveInteger)
+      .option("--select-index <index>", "Choose a result by 0-based index without interactive UI.", parseNonNegativeInteger)
+      .option(
+        "--format <format>",
+        "Output format for the selected result.",
+        parseOutputFormat,
+        "bibtex"
+      )
+      .option(
+        "--source-priority <sources>",
+        "Comma-separated source priority, e.g. dblp,arxiv,crossref,openalex,doi."
+      )
+      .option(
+        "--weights <weights>",
+        "Comma-separated scoring weights, e.g. title=0.5,author=0.2,year=0.1,identifier=0.15,source=0.05."
+      )
+      .option("--parallel", "Search sources in parallel.")
+      .option("--no-parallel", "Search sources serially.")
+      .option("-t, --timeout <seconds>", "Maximum search stage duration in seconds.", parsePositiveInteger)
+  )
     .action(async (pdf: string, options: SelectCommandOptions) => {
-      const config = await loadResolvedAppConfig({ configPath: options.config });
+      const cliCredentials = extractCliCredentials(options);
+      const config = await loadResolvedAppConfig({ configPath: options.config, credentialOverrides: cliCredentials });
+      const credentials = config.credentials;
       const response = await searchBibtexFromPdf(pdf, {
         pages: options.pages,
         parallel: options.parallel ?? config.search.parallel,
         timeoutMs: (options.timeout ?? config.search.timeoutSeconds) * 1000,
         preferences: buildSearchPreferences(options, config),
+        credentials,
         customSources: config.sources,
         onProgress: createSearchProgressReporter("select")
       });
@@ -237,26 +256,30 @@ export function createProgram(): Command {
       process.stdout.write(formatSelectedResult(selected, options.format));
     });
 
-  program
-    .command("search-title")
-    .description("Search bibliographic sources from title strings instead of PDFs. Multiple titles in one input are split by ';' by default, and stdin is accepted when no title is passed.")
-    .argument("[titles...]", "Paper title string(s), or '-' to read from stdin.")
-    .option("-c, --config <path>", "Path to a config.toml file.")
-    .option("-l, --limit <count>", "Maximum ranked BibTeX candidates to return.", parsePositiveInteger)
-    .option(
-      "--source-priority <sources>",
-      "Comma-separated source priority, e.g. dblp,arxiv,crossref,openalex,doi."
-    )
-    .option(
-      "--weights <weights>",
-      "Comma-separated scoring weights, e.g. title=0.5,author=0.2,year=0.1,identifier=0.15,source=0.05."
-    )
-    .option("--parallel", "Search sources in parallel.")
-    .option("--no-parallel", "Search sources serially.")
-    .option("-t, --timeout <seconds>", "Maximum search stage duration in seconds.", parsePositiveInteger)
-    .option("-d, --delimiter <delimiter>", "Delimiter for multiple title strings in one input. Default: ';'.", ";")
+  addCredentialOptions(
+    program
+      .command("search-title")
+      .description("Search bibliographic sources from title strings instead of PDFs. Multiple titles in one input are split by ';' by default, and stdin is accepted when no title is passed.")
+      .argument("[titles...]", "Paper title string(s), or '-' to read from stdin.")
+      .option("-c, --config <path>", "Path to a config.toml file.")
+      .option("-l, --limit <count>", "Maximum ranked BibTeX candidates to return.", parsePositiveInteger)
+      .option(
+        "--source-priority <sources>",
+        "Comma-separated source priority, e.g. dblp,arxiv,crossref,openalex,doi."
+      )
+      .option(
+        "--weights <weights>",
+        "Comma-separated scoring weights, e.g. title=0.5,author=0.2,year=0.1,identifier=0.15,source=0.05."
+      )
+      .option("--parallel", "Search sources in parallel.")
+      .option("--no-parallel", "Search sources serially.")
+      .option("-t, --timeout <seconds>", "Maximum search stage duration in seconds.", parsePositiveInteger)
+      .option("-d, --delimiter <delimiter>", "Delimiter for multiple title strings in one input. Default: ';'.", ";")
+  )
     .action(async (titles: string[] | undefined, options: TitleSearchCommandOptions) => {
-      const config = await loadResolvedAppConfig({ configPath: options.config });
+      const cliCredentials = extractCliCredentials(options);
+      const config = await loadResolvedAppConfig({ configPath: options.config, credentialOverrides: cliCredentials });
+      const credentials = config.credentials;
       const titleInputs = await collectTitleInputs(titles ?? [], options.delimiter);
       if (titleInputs.length === 0) {
         throw new Error("Provide at least one title string or pipe title text on stdin.");
@@ -267,6 +290,7 @@ export function createProgram(): Command {
           parallel: options.parallel ?? config.search.parallel,
           timeoutMs: (options.timeout ?? config.search.timeoutSeconds) * 1000,
           preferences: buildSearchPreferences(options, config),
+          credentials,
           customSources: config.sources,
           onProgress: createSearchProgressReporter("search-title")
         });
@@ -287,11 +311,14 @@ export function createProgram(): Command {
         return;
       }
 
+      const session = createSearchSession({ credentials });
       const runTitleSearch: TitleSearchRunner = async (title, index) => {
         return await searchBibtex(buildTitleMetadataCandidate(title, `stdin:title:${index + 1}`), {
           parallel: options.parallel ?? config.search.parallel,
           timeoutMs: (options.timeout ?? config.search.timeoutSeconds) * 1000,
           preferences: buildSearchPreferences(options, config),
+          credentials,
+          session,
           customSources: config.sources,
           onProgress: createSearchProgressReporter(`search-title[${index + 1}]`)
         });
@@ -370,6 +397,40 @@ interface SearchExecutionOptions {
   weights?: string;
   parallel?: boolean;
   timeout?: number;
+  openalexApiKey?: string;
+  semanticScholarApiKey?: string;
+  crossrefMailto?: string;
+  crossrefPlusApiToken?: string;
+}
+
+function addCredentialOptions(cmd: Command): Command {
+  return cmd
+    .option("--openalex-api-key <key>", "OpenAlex API key (overrides OPENALEX_API_KEY and config.toml).")
+    .option(
+      "--semantic-scholar-api-key <key>",
+      "Semantic Scholar API key (overrides SEMANTIC_SCHOLAR_API_KEY and config.toml)."
+    )
+    .option(
+      "--crossref-mailto <email>",
+      "Contact email for the Crossref Polite Pool (overrides CROSSREF_MAILTO and config.toml)."
+    )
+    .option(
+      "--crossref-plus-api-token <token>",
+      "Crossref Metadata Plus API token (overrides CROSSREF_PLUS_API_TOKEN and config.toml)."
+    );
+}
+
+function extractCliCredentials(options: SearchExecutionOptions): SourceCredentials {
+  const crossrefMailto = options.crossrefMailto?.trim() || undefined;
+  if (crossrefMailto && !isValidEmail(crossrefMailto)) {
+    throw new Error(`Invalid email for --crossref-mailto: ${crossrefMailto}`);
+  }
+  return mergeCredentials({
+    openalexApiKey: options.openalexApiKey,
+    semanticScholarApiKey: options.semanticScholarApiKey,
+    crossrefMailto,
+    crossrefPlusApiToken: options.crossrefPlusApiToken
+  });
 }
 
 interface SearchCommandOptions extends SearchExecutionOptions {

@@ -443,7 +443,10 @@ async function load() {
   titleHeading.title = itemTitle;
   renderCandidatePlaceholder("search-bibtex-loading-candidates");
 
-  const { results, sourceErrors } = await searchItem(item, controller.signal, { settings });
+  const { results, sourceErrors } = await searchItem(item, controller.signal, {
+    settings,
+    fetcher: hostBridge.fetch
+  });
   if (sourceErrors.length) {
     showError(sourceErrors.map(error => `${error.source}: ${error.message}`).join("\n"));
   }

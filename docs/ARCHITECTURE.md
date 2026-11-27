@@ -33,10 +33,10 @@ pdf.ts / metadata.ts / bibtex-file.ts    zotero-plugin/src/search.ts
 | `config.ts` / `defaults.ts` | TOML config parsing and validation for the CLI, plus shared defaults used by both the CLI and Zotero plugin. |
 | `pdf.ts` | Reads local PDFs and extracts a text snapshot from the opening pages. |
 | `metadata.ts` / `queries.ts` | Extracts metadata from PDF snapshots and builds normalized search queries from DOIs, arXiv IDs, titles, and authors. |
-| `http.ts` | Wraps JSON/text `fetch` requests, validates responses against unexpected payloads (such as HTML bot challenges), and preserves HTTP status codes in errors. |
+| `http.ts` | Wraps JSON/text `fetch` requests, provides `SearchSession` per-host concurrency/rate limiting, transient 429/503 retries with `Retry-After`, manual redirect inspection (up to 20 hops) with pre-follow target cooldown checks and full-origin (`protocol + host + port`) credential scoping when the supplied `fetcher` exposes manual 3xx responses (such as Node.js `fetch` and the Zotero host bridge; if a browser `fetch` returns `opaqueredirect`, authenticated requests are refused while unauthenticated requests strip origin-scoped headers and fall back to browser-managed redirects without pre-follow target cooldown checks), session circuit breaking (e.g. bot challenges and exhausted OpenAlex daily budgets), BibTeX deduplication caching, and typed `HttpRequestError` classification. |
 | `source.ts` | Defines the common interface implemented by built-in and custom sources. |
 | `custom-source.ts` | Runs declarative `http-json` custom sources, JSON path extraction, and configurable BibTeX strategies. |
-| `search.ts` | Orchestrates parallel or serial multi-source queries, normalizes records, ranks candidates, and retrieves BibTeX with structured fallbacks when a BibTeX endpoint fails. |
+| `search.ts` | Orchestrates parallel or serial multi-source queries (including DBLP official SPARQL fallback and OpenAlex 0-credit singleton DOI lookups), normalizes records, ranks candidates, and retrieves BibTeX in batches with structured fallbacks. |
 | `ranking.ts` | Scores candidates on title, author, year, identifier, and source priority. |
 | `bibtex.ts` | Fetches BibTeX from DBLP/DOI, validates returned entries, or generates BibTeX from structured metadata. |
 | `bibtex-file.ts` | Parses existing `.bib` files, searches for refreshed entries, and rewrites them while preserving original citation keys. |
@@ -48,7 +48,7 @@ pdf.ts / metadata.ts / bibtex-file.ts    zotero-plugin/src/search.ts
 
 ## Bibliography Sources
 
-Built-in sources (also the default priority order):
+Built-in sources (the first five form the default `sourcePriority`; `semantic-scholar` is built-in and enabled when configured):
 
 ```text
 dblp
@@ -63,7 +63,7 @@ Every built-in source executes real HTTP requests and parses real responses. Ext
 
 To add a new built-in source, update:
 
-1. `builtinPaperSources` in `src/types.ts` (runtime defaults and validation automatically pick it up).
+1. `builtinPaperSources` in `src/types.ts` (validation and the Zotero source selector pick up the full built-in list), and `defaultSourcePriority` in `src/defaults.ts` if the new source should be enabled by default.
 2. `defaultConfigToml` in `src/config.ts`.
 3. Source querying, normalization, and registration in `src/search.ts`.
 4. Source-specific BibTeX fetching in `src/bibtex.ts`, if needed.
@@ -89,7 +89,7 @@ Custom sources require no code changes—users define them under `[[sources]]` i
 
 The Zotero plugin separates privileged host operations from pure browser-compatible logic:
 
-- **`zotero-plugin/addon/bootstrap.js`**: registers the context menu and preference pane, manages selector windows, and bridges privileged Zotero APIs—including parsing BibTeX via Zotero's built-in BibTeX Translator (`libraryID: false, saveAttachments: false`), projecting schema/field changes onto unsaved `Zotero.Item` instances, and running apply/undo mutations inside `Zotero.DB.executeTransaction()` with pre-commit conflict checks and rollback recovery.
+- **`zotero-plugin/addon/bootstrap.js`**: registers the context menu and preference pane, manages selector windows, and bridges privileged Zotero APIs—including manual-redirect HTTP requests via anonymous privileged `XMLHttpRequest({ mozAnon: true })` with `LOAD_ANONYMOUS` and `nsIChannelEventSink.asyncOnChannelRedirect` (guaranteeing cookie isolation for `credentials: "omit"` and hop-by-hop target-host cooldown checks and cross-origin credential stripping across Zotero 8.0–10.* without Gecko's `opaqueredirect` fallback), parsing BibTeX via Zotero's built-in BibTeX Translator (`libraryID: false, saveAttachments: false`), projecting schema/field changes onto unsaved `Zotero.Item` instances, and running apply/undo mutations inside `Zotero.DB.executeTransaction()` with pre-commit conflict checks and rollback recovery.
 - **`zotero-plugin/src/search.ts`**: converts a Zotero item into the shared `PdfMetadataCandidate` structure and forwards user settings and an `AbortSignal` to the shared search engine.
 - **`zotero-plugin/src/update.ts`**: pure TypeScript update planner with zero Zotero runtime dependencies—handles candidate normalization, publication-type classification, `Extra` line merging, field/creator diff planning, conflict detection, and conditional undo planning.
 - **`zotero-plugin/src/settings.ts`**: reads and writes Zotero preferences (including backward-compatible `update` settings), independent of the CLI's TOML config.

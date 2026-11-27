@@ -2,9 +2,10 @@
 
 `search-bibtex` 支持通过配置文件和命令行参数自定义检索行为，优先级从高到低依次为：
 
-1. 命令行参数（例如 `--limit`、`--timeout`、`--source-priority`、`--weights`、`--parallel`、`--no-parallel`）。
-2. TOML 配置文件。
-3. 内置默认值。
+1. 命令行参数（例如 `--limit`、`--timeout`、`--source-priority`、`--weights`、`--parallel`、`--no-parallel` 以及凭证参数）。
+2. 环境变量（`OPENALEX_API_KEY`、`SEMANTIC_SCHOLAR_API_KEY`、`CROSSREF_MAILTO`、`CROSSREF_PLUS_API_TOKEN`）。
+3. TOML 配置文件。
+4. 内置默认值。
 
 默认配置文件路径为 `~/.config/search-bibtex/config.toml`。当默认路径下没有配置文件时，程序会自动使用内置默认值；但如果通过 `--config <path>` 手动指定了不存在或无法读取的文件，命令会直接报错退出。
 
@@ -24,7 +25,8 @@ search-bibtex config-template > ~/.config/search-bibtex/config.toml
 limit = 10
 timeout_seconds = 30
 parallel = true
-source_priority = ["dblp", "arxiv", "crossref", "openalex", "doi", "semantic-scholar"]
+source_priority = ["dblp", "arxiv", "crossref", "openalex", "doi"]
+# 配置 semantic_scholar_api_key 后可加入 "semantic-scholar"
 
 [search.weights]
 title = 0.45
@@ -32,6 +34,12 @@ author = 0.20
 year = 0.10
 identifier = 0.20
 source = 0.05
+
+[credentials]
+# openalex_api_key = ""
+# semantic_scholar_api_key = ""
+# crossref_mailto = ""
+# crossref_plus_api_token = ""
 ```
 
 ## 搜索设置
@@ -39,9 +47,9 @@ source = 0.05
 | 配置项 | 对应的命令行参数 | 默认值 | 说明 |
 |---|---|---|---|
 | `search.limit` | `--limit <count>` | `10` | 最多返回的候选条目数量。 |
-| `search.timeout_seconds` | `--timeout <seconds>` | `30` | 超时时间（秒）。并行模式下按单次请求计算，串行模式下按整个检索阶段总耗时计算。 |
+| `search.timeout_seconds` | `--timeout <seconds>` | `30` | 超时时间（秒）。并行模式下按单个来源检索或单条候选 BibTeX 抓取操作的整体耗时计算（包含排队、退避与重试）；串行模式下按整个检索与 BibTeX 抓取阶段总耗时计算。 |
 | `search.parallel` | `--parallel` / `--no-parallel` | `true` | 是否同时向多个来源发起并行检索。 |
-| `search.source_priority` | `--source-priority <sources>` | `["dblp", "arxiv", "crossref", "openalex", "doi", "semantic-scholar"]` | 参与检索的来源列表及其优先顺序。 |
+| `search.source_priority` | `--source-priority <sources>` | `["dblp", "arxiv", "crossref", "openalex", "doi"]` | 参与检索的来源列表及其优先顺序。 |
 
 内置来源包括：
 
@@ -54,7 +62,22 @@ doi
 semantic-scholar
 ```
 
+由于匿名请求 Semantic Scholar 会迅速触发共享池 HTTP 429，默认 `source_priority` 已移除了 `semantic-scholar`；配置 `semantic_scholar_api_key` 后可将其加回。
+
 `source_priority` 也可以包含已启用的自定义来源名称。如果列表中出现了未知或已禁用的来源名，程序会直接抛出配置错误，不会静默忽略。
+
+## API 密钥与礼貌池配置
+
+配置各渠道的 API Key 或联系邮箱后，可脱离拥挤的匿名共享池，显著降低 HTTP 429 概率：
+
+| TOML 配置项 | 环境变量 | 命令行参数 | 发送方式 |
+|---|---|---|---|
+| `credentials.openalex_api_key` | `OPENALEX_API_KEY` | `--openalex-api-key <key>` | `Authorization: Bearer <key>` 请求头（免费 Key 享 `$1/天` 独立预算与 30 req/s）。 |
+| `credentials.semantic_scholar_api_key` | `SEMANTIC_SCHOLAR_API_KEY` | `--semantic-scholar-api-key <key>` | `x-api-key` 请求头（独立 `1 req/s` 配额）。 |
+| `credentials.crossref_mailto` | `CROSSREF_MAILTO` | `--crossref-mailto <email>` | Crossref `mailto` 查询参数与 `User-Agent`（进入 Polite Pool 提升并发与限额）。 |
+| `credentials.crossref_plus_api_token` | `CROSSREF_PLUS_API_TOKEN` | `--crossref-plus-api-token <token>` | `Crossref-Plus-API-Token: Bearer <token>` 请求头（付费 Metadata Plus）。 |
+
+凭证按 `TOML < 环境变量 < 命令行参数` 顺序合并，所有密钥类凭证仅通过 HTTP 请求头发送，不会拼接到 URL 查询参数中。
 
 ## 排序权重
 

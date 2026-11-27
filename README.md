@@ -14,7 +14,8 @@ Language: [中文](#中文) | [English](#english)
 ### 主要功能
 
 - **多种输入方式**：支持本地论文 PDF（自动从前几页提取 DOI、arXiv 编号、标题、作者和年份）、单条或多条论文标题（命令行参数或标准输入），以及待整理的 `.bib` 文件。
-- **多源聚合与排序**：内置 DBLP、arXiv、Crossref、OpenAlex、DOI 内容协商和 Semantic Scholar 六个来源，按来源优先级和标题、作者、年份、标识符权重综合打分。
+- **多源聚合与排序**：内置 DBLP（并在 `dblp.org` 返回人机验证挑战时自动回退官方 `sparql.dblp.org`）、arXiv、Crossref、OpenAlex、DOI 内容协商和 Semantic Scholar 六个来源，按来源优先级和标题、作者、年份、标识符权重综合打分。
+- **限流防护与凭证配置**：内置按域名维度的并发与频率限制、BibTeX DOI 去重缓存、瞬时 429/503 退避重试与会话级熔断，并支持通过 `config.toml`、环境变量、命令行参数及 Zotero 设置页配置 OpenAlex、Semantic Scholar、Crossref 的 API Key 与礼貌池邮箱。
 - **自定义配置与扩展**：通过 `config.toml` 调整默认来源顺序、权重、结果数量和并行策略，也可以声明接入自定义的 HTTP JSON 书目接口。
 - **终端交互与脚本自动化**：交互式选择器支持 Vim 风格键位、实时过滤和 BibTeX 预览，确认后自动尝试复制到剪贴板；脚本场景下支持用 `--select-index` 直接输出结果。
 - **无损更新 `.bib` 文件**：刷新已有 `.bib` 中的书目信息时，完整保留你原本的 citation key，只替换条目内容。
@@ -96,7 +97,8 @@ search-bibtex update references.bib --output updated.bib
 limit = 10
 timeout_seconds = 30
 parallel = true
-source_priority = ["dblp", "arxiv", "crossref", "openalex", "doi", "semantic-scholar"]
+source_priority = ["dblp", "arxiv", "crossref", "openalex", "doi"]
+# 配置 semantic_scholar_api_key 后可加入 "semantic-scholar"
 
 [search.weights]
 title = 0.45
@@ -104,6 +106,12 @@ author = 0.20
 year = 0.10
 identifier = 0.20
 source = 0.05
+
+[credentials]
+# openalex_api_key = ""
+# semantic_scholar_api_key = ""
+# crossref_mailto = ""
+# crossref_plus_api_token = ""
 ```
 
 更多选项及自定义 HTTP JSON 来源写法，请参阅 [中文配置说明](docs/CONFIGURATION.zh-CN.md) 或 [Configuration](docs/CONFIGURATION.md)。
@@ -164,7 +172,7 @@ make build-binaries  # 构建全部目标平台二进制
 ### 使用须知与限制
 
 - **PDF 文本质量**：元数据提取依赖 PDF 内嵌文本。纯图片扫描版 PDF 需要先经过 OCR 处理。
-- **Semantic Scholar 限流**：匿名访问 Semantic Scholar 时偶尔会遇到限流（HTTP 429）。这类失败会作为单源错误提示，不影响其他来源返回结果；如果经常遇到，可以将其从 `source_priority` 中移出。
+- **Semantic Scholar 与开放数据源限流**：未配置 API Key 时，Semantic Scholar 会迅速触发共享池 HTTP 429，因此默认 `source_priority` 不包含 `semantic-scholar`；OpenAlex 匿名访问也按出口 IP 共享每日 `$0.10` 预算。建议在 `[credentials]`、环境变量或命令行参数中配置免费申请的 API Key 与 Crossref 礼貌池邮箱，详见 [中文配置说明](docs/CONFIGURATION.zh-CN.md#api-密钥与礼貌池配置)。
 - **BibTeX 格式差异**：各外部数据库返回的字段风格不尽相同。`search-bibtex` 会保留原始来源的 BibTeX 内容，仅做必要的首尾空白整理。
 
 ### 许可证
@@ -185,7 +193,8 @@ The project ships two clients backed by the same search engine, neither of which
 ### Features
 
 - **Flexible inputs**: works with local PDFs (extracting DOI, arXiv ID, title, authors, and year from the opening pages), title strings via CLI arguments or stdin, and existing `.bib` files.
-- **Multi-source search and ranking**: queries DBLP, arXiv, Crossref, OpenAlex, DOI content negotiation, and Semantic Scholar, scoring candidates by source priority alongside title, author, year, and identifier matches.
+- **Multi-source search and ranking**: queries DBLP (automatically falling back to the official `sparql.dblp.org` endpoint on bot-challenge responses), arXiv, Crossref, OpenAlex, DOI content negotiation, and Semantic Scholar, scoring candidates by source priority alongside title, author, year, and identifier matches.
+- **Rate-limit resilience and credentials**: built-in per-host concurrency and rate limits, BibTeX DOI deduplication, transient 429/503 backoff, and session circuit breaking, with support for configuring OpenAlex, Semantic Scholar, and Crossref credentials via `config.toml`, environment variables, CLI flags, and Zotero settings.
 - **Configurable and extensible**: customize source order, ranking weights, result limits, and parallelism in `config.toml`, or plug in your own HTTP JSON bibliography endpoints.
 - **Interactive terminal UI and script-friendly output**: browse results with Vim-style keys, live filtering, and BibTeX preview (with automatic clipboard copy on confirmation), or pick a 0-based index with `--select-index` in scripts.
 - **Key-preserving `.bib` updates**: refresh stale entries in an existing `.bib` file without changing your citation keys.
@@ -267,7 +276,8 @@ Minimal example:
 limit = 10
 timeout_seconds = 30
 parallel = true
-source_priority = ["dblp", "arxiv", "crossref", "openalex", "doi", "semantic-scholar"]
+source_priority = ["dblp", "arxiv", "crossref", "openalex", "doi"]
+# Add "semantic-scholar" above after configuring semantic_scholar_api_key below.
 
 [search.weights]
 title = 0.45
@@ -275,6 +285,12 @@ author = 0.20
 year = 0.10
 identifier = 0.20
 source = 0.05
+
+[credentials]
+# openalex_api_key = ""
+# semantic_scholar_api_key = ""
+# crossref_mailto = ""
+# crossref_plus_api_token = ""
 ```
 
 For all options and custom HTTP JSON source definitions, see [Configuration](docs/CONFIGURATION.md) or [中文配置说明](docs/CONFIGURATION.zh-CN.md).
@@ -335,7 +351,7 @@ make build-binaries  # Build for all configured targets
 ### Known Limitations
 
 - **PDF text quality**: metadata extraction relies on embedded text. Scanned image-only PDFs need OCR first.
-- **Semantic Scholar rate limits**: anonymous requests to Semantic Scholar can hit rate limits (HTTP 429). These appear as per-source errors without blocking other sources; if you run into them often, omit `semantic-scholar` from `source_priority`.
+- **Rate limits on Semantic Scholar and open APIs**: unauthenticated Semantic Scholar requests quickly hit HTTP 429 in a shared pool, so `semantic-scholar` is excluded from the default `source_priority`; unauthenticated OpenAlex requests share a `$0.10/day` per-IP budget. Configure your own free API keys and Crossref polite-pool email under `[credentials]`, environment variables, or CLI flags—see [Configuration](docs/CONFIGURATION.md#api-credentials-and-polite-pool).
 - **BibTeX style variations**: external databases format BibTeX differently. `search-bibtex` keeps the source BibTeX as returned and only normalizes surrounding whitespace.
 
 ### License

@@ -1,7 +1,7 @@
 import type { BibtexRecord } from "./bibtex.js";
-import type { FetchLike, FetchRequestOptions } from "./http.js";
+import type { FetchLike, FetchRequestOptions, SearchSession } from "./http.js";
 import type { BibliographicCandidate } from "./ranking.js";
-import type { PaperSource, PdfMetadataCandidate, SearchQueryCandidate } from "./types.js";
+import type { PaperSource, PdfMetadataCandidate, SearchQueryCandidate, SourceCredentials } from "./types.js";
 
 export interface SourceSearchContext {
   metadata: PdfMetadataCandidate;
@@ -9,10 +9,14 @@ export interface SourceSearchContext {
   fetcher: FetchLike;
   signal?: AbortSignal;
   limit: number;
+  credentials?: SourceCredentials;
+  session?: SearchSession;
 }
 
 export interface SourceBibtexContext extends FetchRequestOptions {
   fetcher: FetchLike;
+  credentials?: SourceCredentials;
+  session?: SearchSession;
 }
 
 export interface SearchSource {

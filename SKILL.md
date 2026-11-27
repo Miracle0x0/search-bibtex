@@ -51,23 +51,19 @@ Use this skill for the `search-bibtex` binary. The binary is independent of Pape
 
 ## Source Priority
 
-The built-in default source order is:
+The built-in default source order excludes `semantic-scholar` to avoid shared-pool HTTP 429 rate limits:
 
 ```text
-dblp,arxiv,crossref,openalex,doi,semantic-scholar
+dblp,arxiv,crossref,openalex,doi
 ```
 
-For computer science papers, this order avoids Semantic Scholar's anonymous rate limits:
-
-```bash
---source-priority dblp,arxiv,crossref,openalex,doi
-```
-
-Include `semantic-scholar` only when the user wants it or the local environment can tolerate anonymous API rate limits:
+Include `semantic-scholar` when the user has configured `--semantic-scholar-api-key` / `SEMANTIC_SCHOLAR_API_KEY` / `semantic_scholar_api_key`:
 
 ```bash
 --source-priority dblp,arxiv,crossref,openalex,semantic-scholar,doi
 ```
+
+All search commands (`search`, `select`, `search-title`, `update`) also accept `--openalex-api-key`, `--semantic-scholar-api-key`, `--crossref-mailto`, and `--crossref-plus-api-token` (or the corresponding `[credentials]` keys in `config.toml` and `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY`, `CROSSREF_MAILTO`, `CROSSREF_PLUS_API_TOKEN` environment variables).
 
 Use `--weights` when ranking behavior should change:
 

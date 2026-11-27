@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -29,13 +31,17 @@ describe("cli help", () => {
     expect(result.stdout).toContain("search-title");
   });
 
-  it.each(["select", "update"])("prints subcommand help for %s", (command) => {
+  it.each(["search", "select", "search-title", "update"])("prints credential options in help for %s", (command) => {
     const result = runCli([command, "--help"]);
 
     expect(result.status).toBe(0);
     expect(result.stderr).toBe("");
-    expect(result.stdout).toContain(`Usage: search-bibtex ${command} [options]`);
+    expect(result.stdout).toContain(`Usage: search-bibtex ${command}`);
     expect(result.stdout).toContain("--config <path>");
+    expect(result.stdout).toContain("--openalex-api-key <key>");
+    expect(result.stdout).toContain("--semantic-scholar-api-key <key>");
+    expect(result.stdout).toContain("--crossref-mailto <email>");
+    expect(result.stdout).toContain("--crossref-plus-api-token <token>");
     expect(result.stdout).toContain("-h, --help");
   });
 
@@ -55,6 +61,56 @@ describe("cli help", () => {
     expect(result.stderr).toBe("");
     expect(result.stdout).toContain("[search]");
     expect(result.stdout).toContain("source_priority");
+    expect(result.stdout).toContain("[credentials]");
+    expect(result.stdout).toContain("openalex_api_key");
+  });
+
+  it("allows valid --crossref-mailto to override invalid CROSSREF_MAILTO env var", () => {
+    const failed = runCli(["search-title", "Test Title", "--source-priority", "doi"], {
+      ...process.env,
+      CROSSREF_MAILTO: "bad-email"
+    });
+    expect(failed.status).not.toBe(0);
+    expect(failed.stderr).toContain("CROSSREF_MAILTO");
+
+    const succeeded = runCli(
+      ["search-title", "Test Title", "--source-priority", "doi", "--crossref-mailto", "valid@example.org"],
+      { ...process.env, CROSSREF_MAILTO: "bad-email" }
+    );
+    expect(succeeded.status).toBe(0);
+  });
+
+  it("allows valid CROSSREF_MAILTO or --crossref-mailto to override invalid TOML crossref_mailto", () => {
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), "search-bibtex-cli-config-"));
+    const configPath = path.join(tmpDir, "config.toml");
+    writeFileSync(configPath, `[credentials]\ncrossref_mailto = "bad-toml"\n`, "utf8");
+
+    try {
+      const failed = runCli(["search-title", "Test Title", "--source-priority", "doi", "--config", configPath]);
+      expect(failed.status).not.toBe(0);
+
+      const envSucceeded = runCli(
+        ["search-title", "Test Title", "--source-priority", "doi", "--config", configPath],
+        { ...process.env, CROSSREF_MAILTO: "env@example.org" }
+      );
+      expect(envSucceeded.status).toBe(0);
+
+      const cliSucceeded = runCli(
+        [
+          "search-title",
+          "Test Title",
+          "--source-priority",
+          "doi",
+          "--config",
+          configPath,
+          "--crossref-mailto",
+          "cli@example.org"
+        ]
+      );
+      expect(cliSucceeded.status).toBe(0);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   it("prints search-title help with delimiter guidance", () => {
@@ -174,10 +230,14 @@ describe("update keep-current option", () => {
   });
 });
 
-function runCli(args: string[]): { status: number | null; stdout: string; stderr: string } {
+function runCli(
+  args: string[],
+  env?: NodeJS.ProcessEnv
+): { status: number | null; stdout: string; stderr: string } {
   return spawnSync(pnpmCommand(), ["exec", "tsx", "src/main.ts", ...args], {
     cwd: projectDir,
-    encoding: "utf8"
+    encoding: "utf8",
+    ...(env ? { env } : {})
   });
 }
 
