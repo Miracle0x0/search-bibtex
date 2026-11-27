@@ -14,7 +14,18 @@ export function initSettings(form, prefs) {
 
   function clearStatus() {
     status.removeAttribute("data-l10n-id");
+    delete status.dataset.tone;
     status.replaceChildren();
+  }
+
+  function setStatus(l10nId, tone, args) {
+    if (tone) status.dataset.tone = tone;
+    else delete status.dataset.tone;
+    doc.l10n.setAttributes(status, l10nId, args);
+  }
+
+  function syncRowChecked(row, checked) {
+    row.classList.toggle("is-unchecked", !checked);
   }
 
   function updateOrder() {
@@ -47,6 +58,8 @@ export function initSettings(form, prefs) {
       checkbox.type = "checkbox";
       checkbox.value = source;
       checkbox.checked = settings.sourcePriority.includes(source);
+      syncRowChecked(row, checkbox.checked);
+      checkbox.addEventListener("change", () => syncRowChecked(row, checkbox.checked));
       label.append(checkbox, sourceLabels[source]);
       row.append(rank, label);
       for (const direction of ["up", "down"]) {
@@ -72,13 +85,13 @@ export function initSettings(form, prefs) {
   form.addEventListener("submit", event => {
     event.preventDefault();
     if (!form.checkValidity()) {
-      doc.l10n.setAttributes(status, "search-bibtex-invalid-number");
+      setStatus("search-bibtex-invalid-number", "error");
       form.querySelector("input:invalid").focus();
       return;
     }
     const sourcePriority = Array.from(list.querySelectorAll("input:checked"), input => input.value);
     if (!sourcePriority.length) {
-      doc.l10n.setAttributes(status, "search-bibtex-choose-source");
+      setStatus("search-bibtex-choose-source", "error");
       list.querySelector("input").focus();
       return;
     }
@@ -93,17 +106,17 @@ export function initSettings(form, prefs) {
         updateCitationKey: updateCitationKey.checked
       }
     });
-    doc.l10n.setAttributes(status, "search-bibtex-saved");
+    setStatus("search-bibtex-saved", "success");
   });
   defaults.addEventListener("click", () => {
     resetSettings(prefs);
     show(defaultSettings);
-    doc.l10n.setAttributes(status, "search-bibtex-restored");
+    setStatus("search-bibtex-restored", "success");
   });
 
   try {
     show(readSettings(prefs));
   } catch (error) {
-    doc.l10n.setAttributes(status, "search-bibtex-settings-read-error", { detail: String(error) });
+    setStatus("search-bibtex-settings-read-error", "error", { detail: String(error) });
   }
 }

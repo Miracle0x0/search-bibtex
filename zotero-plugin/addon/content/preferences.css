@@ -1,19 +1,258 @@
-#search-bibtex-settings { display: flex; flex-direction: column; gap: .75rem; max-inline-size: 42rem; }
-#search-bibtex-settings .search-bibtex-card { min-inline-size: 0; margin: 0; padding: .75rem .9rem; border: 1px solid color-mix(in srgb, GrayText 35%, transparent); border-radius: 6px; display: flex; flex-direction: column; gap: .5rem; }
-#search-bibtex-settings .search-bibtex-card legend { font-weight: 600; padding-inline: .3rem; }
-#search-bibtex-settings .search-bibtex-help { margin: 0; color: GrayText; font-size: .92em; }
-#search-bibtex-source-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .35rem; }
-#search-bibtex-source-list li { display: flex; align-items: center; gap: .5rem; padding: .35rem .55rem; border: 1px solid color-mix(in srgb, GrayText 28%, transparent); border-radius: 5px; background-color: color-mix(in srgb, Field 88%, Canvas); }
-#search-bibtex-source-list .source-rank { inline-size: 1.5rem; text-align: center; font-weight: 600; font-size: .88em; color: GrayText; flex-shrink: 0; }
-#search-bibtex-source-list label { display: flex; align-items: center; gap: .45rem; flex: 1; min-inline-size: 0; font-weight: 500; }
-#search-bibtex-source-list button { margin: 0; padding: .2rem .55rem; border-radius: 4px; flex-shrink: 0; }
-#search-bibtex-settings .search-bibtex-grid { display: grid; grid-template-columns: minmax(10rem, max-content) 6.5rem; align-items: center; gap: .5rem .85rem; }
-#search-bibtex-settings input[type="number"] { inline-size: 6.5rem; }
+#search-bibtex-settings {
+  --sb-border: light-dark(
+    color-mix(in srgb, CanvasText 15%, transparent),
+    color-mix(in srgb, CanvasText 18%, transparent)
+  );
+  --sb-border-soft: light-dark(
+    color-mix(in srgb, CanvasText 9%, transparent),
+    color-mix(in srgb, CanvasText 12%, transparent)
+  );
+  --sb-surface: light-dark(
+    color-mix(in srgb, CanvasText 2.5%, Field),
+    color-mix(in srgb, CanvasText 5%, Field)
+  );
+  --sb-text-muted: light-dark(
+    color-mix(in srgb, CanvasText 62%, Canvas),
+    color-mix(in srgb, CanvasText 66%, Canvas)
+  );
+  --sb-success: light-dark(#15803d, #4ade80);
+  --sb-error: light-dark(#b91c1c, #f87171);
+
+  display: flex;
+  flex-direction: column;
+  gap: .9rem;
+  max-inline-size: 44rem;
+  accent-color: AccentColor;
+}
+
+#search-bibtex-settings .search-bibtex-card {
+  min-inline-size: 0;
+  margin: 0;
+  padding: .85rem 1rem 1rem;
+  border: 1px solid var(--sb-border);
+  border-radius: 8px;
+  background-color: Field;
+  box-shadow: 0 1px 2px color-mix(in srgb, CanvasText 4%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: .6rem;
+}
+
+#search-bibtex-settings .search-bibtex-card legend {
+  font-weight: 600;
+  font-size: .96em;
+  padding-inline: .4rem;
+  letter-spacing: -.01em;
+}
+
+#search-bibtex-settings .search-bibtex-help {
+  margin: 0;
+  color: var(--sb-text-muted);
+  font-size: .9em;
+  line-height: 1.42;
+}
+
+#search-bibtex-source-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: .38rem;
+}
+
+#search-bibtex-source-list li {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  padding: .42rem .6rem;
+  border: 1px solid var(--sb-border-soft);
+  border-radius: 6px;
+  background-color: var(--sb-surface);
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+#search-bibtex-source-list li:hover {
+  border-color: var(--sb-border);
+  background-color: color-mix(in srgb, AccentColor 6%, var(--sb-surface));
+}
+
+#search-bibtex-source-list li.is-unchecked {
+  opacity: .56;
+  background-color: Field;
+}
+
+#search-bibtex-source-list .source-rank {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.5rem;
+  block-size: 1.4rem;
+  padding-inline: .25rem;
+  border-radius: 4px;
+  background-color: color-mix(in srgb, CanvasText 6%, transparent);
+  font-weight: 600;
+  font-size: .82em;
+  font-variant-numeric: tabular-nums;
+  color: var(--sb-text-muted);
+  flex-shrink: 0;
+}
+
+#search-bibtex-source-list label {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  flex: 1;
+  min-inline-size: 0;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+#search-bibtex-source-list label input[type="checkbox"] {
+  margin: 0;
+  flex-shrink: 0;
+}
+
+#search-bibtex-source-list button {
+  margin: 0;
+  padding: .24rem .6rem;
+  border-radius: 5px;
+  border: 1px solid var(--sb-border);
+  background-color: Field;
+  color: FieldText;
+  font-size: .88em;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
+}
+
+#search-bibtex-source-list button:hover:not(:disabled) {
+  background-color: color-mix(in srgb, AccentColor 10%, Field);
+  border-color: color-mix(in srgb, AccentColor 45%, var(--sb-border));
+}
+
+#search-bibtex-source-list button:active:not(:disabled) {
+  transform: translateY(.5px);
+}
+
+#search-bibtex-source-list button:disabled {
+  opacity: .42;
+  cursor: default;
+}
+
+#search-bibtex-settings .search-bibtex-grid {
+  display: grid;
+  grid-template-columns: minmax(11rem, max-content) 7rem;
+  align-items: center;
+  gap: .55rem .9rem;
+}
+
+#search-bibtex-settings input[type="number"],
+#search-bibtex-update-mode {
+  padding: .3rem .5rem;
+  border: 1px solid var(--sb-border);
+  border-radius: 5px;
+  background-color: Field;
+  color: FieldText;
+}
+
+#search-bibtex-settings input[type="number"] {
+  inline-size: 7rem;
+  box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
+}
+
 #search-bibtex-settings .search-bibtex-check-row,
-#search-bibtex-settings .search-bibtex-select-row { margin: 0; display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
-#search-bibtex-settings .search-bibtex-check-row label { display: inline-flex; align-items: center; gap: .45rem; }
-#search-bibtex-update-mode { min-inline-size: 14rem; }
-#search-bibtex-settings .search-bibtex-actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
-#search-bibtex-settings .search-bibtex-actions button.primary { background-color: AccentColor; color: AccentColorText; border: 1px solid AccentColor; border-radius: 4px; padding: .3rem .85rem; font-weight: 600; }
-#search-bibtex-settings-status { margin: 0; font-size: .92em; color: GrayText; }
-#search-bibtex-settings-status:not(:empty) { color: CanvasText; }
+#search-bibtex-settings .search-bibtex-select-row {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: .55rem .75rem;
+  flex-wrap: wrap;
+}
+
+#search-bibtex-settings .search-bibtex-check-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  cursor: pointer;
+}
+
+#search-bibtex-settings .search-bibtex-check-row input[type="checkbox"] {
+  margin: 0;
+  flex-shrink: 0;
+}
+
+#search-bibtex-update-mode {
+  min-inline-size: 15.5rem;
+}
+
+#search-bibtex-settings .search-bibtex-actions {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  flex-wrap: wrap;
+  padding-top: .15rem;
+}
+
+#search-bibtex-settings .search-bibtex-actions button {
+  padding: .38rem .9rem;
+  border-radius: 6px;
+  border: 1px solid var(--sb-border);
+  background-color: Field;
+  color: FieldText;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
+}
+
+#search-bibtex-settings .search-bibtex-actions button:hover:not(:disabled) {
+  background-color: color-mix(in srgb, AccentColor 10%, Field);
+  border-color: color-mix(in srgb, AccentColor 45%, var(--sb-border));
+}
+
+#search-bibtex-settings .search-bibtex-actions button:active:not(:disabled) {
+  transform: translateY(.5px);
+}
+
+#search-bibtex-settings .search-bibtex-actions button.primary {
+  background-color: AccentColor;
+  color: AccentColorText;
+  border-color: AccentColor;
+  font-weight: 600;
+}
+
+#search-bibtex-settings .search-bibtex-actions button.primary:hover:not(:disabled) {
+  background-color: color-mix(in srgb, AccentColor 88%, CanvasText);
+  border-color: AccentColor;
+}
+
+#search-bibtex-settings :is(button, input, select):focus-visible {
+  outline: 2px solid AccentColor;
+  outline-offset: 1px;
+}
+
+#search-bibtex-settings-status {
+  margin: 0;
+  font-size: .9em;
+  line-height: 1.35;
+  padding: .24rem .6rem;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  color: var(--sb-text-muted);
+}
+
+#search-bibtex-settings-status:empty {
+  display: none;
+}
+
+#search-bibtex-settings-status[data-tone="success"] {
+  color: var(--sb-success);
+  border-color: color-mix(in srgb, var(--sb-success) 38%, transparent);
+  background-color: color-mix(in srgb, var(--sb-success) 10%, Field);
+}
+
+#search-bibtex-settings-status[data-tone="error"] {
+  color: var(--sb-error);
+  border-color: color-mix(in srgb, var(--sb-error) 42%, transparent);
+  background-color: color-mix(in srgb, var(--sb-error) 10%, Field);
+}

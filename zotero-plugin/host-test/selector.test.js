@@ -144,7 +144,17 @@ describe("Search BibTeX in Zotero", () => {
     doiEntries.clear();
     dblpEntries.clear();
     dblpResponse = undefined;
-    crossrefItems = [{ title: [title] }, { title: ["Second candidate"] }];
+    crossrefItems = [
+      { title: [title] },
+      {
+        title: ["Second candidate"],
+        author: [
+          { given: "Alice", family: "Smith" },
+          { given: "Bob", family: "Jones" },
+          { given: "Carol", family: "Lee" }
+        ]
+      }
+    ];
     openalexWorks = [];
     arxivXml = undefined;
     sourcesUnavailable = false;
@@ -168,6 +178,9 @@ describe("Search BibTeX in Zotero", () => {
     expect(options.length).toBe(2);
     expect(doc.getElementById("title").textContent).toBe(title);
     expect(options[0].textContent).toContain(title);
+    expect(options[0].querySelector(".badge-source").dataset.source).toBe("crossref");
+    expect(["high", "medium", "low"]).toContain(options[0].querySelector(".badge-score").dataset.scoreTier);
+    expect(options[1].querySelector(".meta-authors").dataset.l10nId).toBe("search-bibtex-authors-more");
     for (const scheme of ["light", "dark"]) {
       doc.documentElement.style.colorScheme = scheme;
       for (const el of [doc.documentElement, doc.body]) {
@@ -199,6 +212,7 @@ describe("Search BibTeX in Zotero", () => {
     sourcesUnavailable = true;
     const menu = await openSearchMenu();
     expect(dialog.document.getElementById("status").dataset.l10nId).toBe("search-bibtex-failed");
+    expect(dialog.document.getElementById("status").dataset.tone).toBe("error");
     expect(dialog.document.getElementById("issues").textContent).toContain("503");
     expect(dialog.document.getElementById("copy").disabled).toBe(true);
 
@@ -256,6 +270,7 @@ describe("Search BibTeX in Zotero", () => {
       });
       clickAtCenter(dialog, doc.getElementById("copy"));
       expect(doc.getElementById("status").dataset.l10nId).toBe("search-bibtex-copied");
+      expect(doc.getElementById("status").dataset.tone).toBe("copied");
       expect(Zotero.Utilities.Internal.getClipboard("text/plain")).toBe(displayed);
     }
     checkCopy(0);
@@ -298,6 +313,7 @@ describe("Search BibTeX in Zotero", () => {
   it("saves, applies and resets settings through Zotero preferences", async () => {
     const { win, form } = await openSettings();
     try {
+      expect(form.querySelectorAll("fieldset legend").length).toBe(3);
       const checkboxes = [...form.querySelectorAll("li input")];
       expect(checkboxes.filter(box => box.checked).length).toBe(6);
       for (const field of [form.elements.limit, form.elements.timeout]) {
@@ -305,6 +321,7 @@ describe("Search BibTeX in Zotero", () => {
         field.value = "0";
         expect(form.checkValidity()).toBe(false);
         form.querySelector('[type="submit"]').click();
+        expect(form.querySelector('[role="status"]').dataset.tone).toBe("error");
         expect(Zotero.Prefs.get(pref, true)).toBeUndefined();
         field.value = initial;
       }
@@ -312,8 +329,10 @@ describe("Search BibTeX in Zotero", () => {
       form.elements.timeout.value = 5;
       form.elements.parallel.click();
       for (const box of checkboxes) box.click();
+      expect(checkboxes.every(box => box.closest("li").classList.contains("is-unchecked"))).toBe(true);
       form.querySelector('[type="submit"]').click();
       expect(form.querySelector('[role="status"]').dataset.l10nId).toBe("search-bibtex-choose-source");
+      expect(form.querySelector('[role="status"]').dataset.tone).toBe("error");
       expect(Zotero.Prefs.get(pref, true)).toBeUndefined();
       form.querySelector('[value="crossref"]').click();
       form.querySelector('[value="dblp"]').click();
@@ -324,6 +343,7 @@ describe("Search BibTeX in Zotero", () => {
       form.elements.updateItemType.click();
       form.elements.updateCitationKey.click();
       form.querySelector('[type="submit"]').click();
+      expect(form.querySelector('[role="status"]').dataset.tone).toBe("success");
       expect(JSON.parse(Zotero.Prefs.get(pref, true))).toEqual({
         sourcePriority: ["crossref", "dblp"],
         limit: 1,
@@ -377,8 +397,10 @@ describe("Search BibTeX in Zotero", () => {
     const { win, form } = await openSettings();
     try {
       expect(form.querySelector('[role="status"]').dataset.l10nId).toBe("search-bibtex-settings-read-error");
+      expect(form.querySelector('[role="status"]').dataset.tone).toBe("error");
       expect(Zotero.Prefs.get(pref, true)).toBe("{");
       form.elements.defaults.click();
+      expect(form.querySelector('[role="status"]').dataset.tone).toBe("success");
       expect(form.querySelectorAll("li input:checked").length).toBe(6);
       expect(Zotero.Prefs.get(pref, true)).toBeUndefined();
     } finally {
@@ -531,9 +553,13 @@ describe("Search BibTeX in Zotero", () => {
       expect(headerField).toBeTruthy();
       const typeRow = doc.querySelector('[data-diff-kind="itemType"]');
       expect(typeRow).toBeTruthy();
+      expect(typeRow.dataset.changeKind).toBe("type");
       const movedRow = doc.querySelector('[data-diff-kind="field"][data-diff-key="bookTitle"]');
       expect(movedRow).toBeTruthy();
-      expect(doc.querySelector('[data-diff-kind="field"][data-diff-key="shortTitle"]')).toBeTruthy();
+      expect(movedRow.dataset.changeKind).toBe("moved");
+      const clearedRow = doc.querySelector('[data-diff-kind="field"][data-diff-key="shortTitle"]');
+      expect(clearedRow).toBeTruthy();
+      expect(clearedRow.dataset.changeKind).toBe("cleared");
       // Linked rows keep the same 4-column grid alignment as selectable rows
       expect(Math.abs(typeRow.querySelector(".diff-field").getBoundingClientRect().left -
         movedRow.querySelector(".diff-field").getBoundingClientRect().left)).toBeLessThan(2);

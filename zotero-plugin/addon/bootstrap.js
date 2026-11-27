@@ -418,7 +418,7 @@ function openSearch(owner, item) {
     throw new Error("Search BibTeX host bridge is not initialized.");
   }
   const window = owner.openDialog("chrome://search-bibtex/content/selector.xhtml", "",
-    "chrome,centerscreen,resizable,width=1080,height=720", {
+    "chrome,centerscreen,resizable,width=1120,height=740", {
       item,
       prefs: Zotero.Prefs,
       copy: text => Zotero.Utilities.Internal.copyTextToClipboard(text),

@@ -16,6 +16,7 @@ search-bibtex-copied = 已复制 BibTeX
 search-bibtex-close = 关闭
 search-bibtex-sources = 检索来源和优先级
 search-bibtex-source-help = 勾选要检索的来源。列表中越靠前的来源，排序时的来源得分越高。
+search-bibtex-search-behavior = 检索行为
 search-bibtex-move-up = 上移
     .aria-label = 将 { $source } 上移
 search-bibtex-move-down = 下移

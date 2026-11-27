@@ -16,6 +16,7 @@ search-bibtex-copied = BibTeX copied.
 search-bibtex-close = Close
 search-bibtex-sources = Sources and priority
 search-bibtex-source-help = Select the sources to search. Sources higher in the list receive a higher source score.
+search-bibtex-search-behavior = Search behavior
 search-bibtex-move-up = Move up
     .aria-label = Move { $source } up
 search-bibtex-move-down = Move down

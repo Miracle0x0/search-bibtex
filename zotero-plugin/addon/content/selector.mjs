@@ -66,6 +66,12 @@ function showError(message) {
   issues.textContent = message;
 }
 
+function setSearchStatus(l10nId, tone, args) {
+  if (tone) status.dataset.tone = tone;
+  else delete status.dataset.tone;
+  document.l10n.setAttributes(status, l10nId, args);
+}
+
 function setUpdateStatus(l10nId, args, tone = "neutral") {
   if (!l10nId) {
     updateStatus.removeAttribute("data-l10n-id");
@@ -98,9 +104,9 @@ function clearDiffDisplay() {
   updateConflicts.hidden = true;
   updateConflicts.replaceChildren();
 }
-function renderValueCell(value) {
+function renderValueCell(value, roleClass) {
   const cell = document.createElement("span");
-  cell.className = "diff-value";
+  cell.className = roleClass ? `diff-value ${roleClass}` : "diff-value";
   if (value) {
     cell.textContent = value;
   } else {
@@ -140,13 +146,14 @@ function renderPlan(plan, { preserveStatus = false } = {}) {
     }
   }
 
-  const makeRow = ({ kind, key, labelText, labelL10nId, noteL10nId, before, after, selectable, checked, linked, onToggle }) => {
+  const makeRow = ({ kind, key, changeKind, labelText, labelL10nId, noteL10nId, before, after, selectable, checked, linked, onToggle }) => {
     const row = document.createElement("label");
     row.className = "diff-row";
     if (linked) row.classList.add("linked");
     if (selectable && !checked) row.classList.add("unchecked");
     row.dataset.diffKind = kind;
     row.dataset.diffKey = key;
+    if (changeKind) row.dataset.changeKind = changeKind;
 
     const slot = document.createElement("span");
     slot.className = "diff-check-slot";
@@ -180,7 +187,7 @@ function renderPlan(plan, { preserveStatus = false } = {}) {
       fieldCell.append(note);
     }
 
-    row.append(slot, fieldCell, renderValueCell(before), renderValueCell(after));
+    row.append(slot, fieldCell, renderValueCell(before, "diff-before"), renderValueCell(after, "diff-after"));
     diffList.append(row);
   };
 
@@ -209,6 +216,7 @@ function renderPlan(plan, { preserveStatus = false } = {}) {
     makeRow({
       kind: "itemType",
       key: "itemType",
+      changeKind: "type",
       labelL10nId: "search-bibtex-diff-item-type",
       noteL10nId: typeChange.isDowngradeToPreprint ? "search-bibtex-diff-downgrade-hint" : undefined,
       before: typeChange.beforeLabel,
@@ -227,6 +235,7 @@ function renderPlan(plan, { preserveStatus = false } = {}) {
     makeRow({
       kind: "field",
       key: field.field,
+      changeKind: field.kind,
       labelText: field.label,
       noteL10nId: field.reason ? LINKED_REASON_L10N[field.reason] : undefined,
       before: field.before,
@@ -245,6 +254,7 @@ function renderPlan(plan, { preserveStatus = false } = {}) {
     makeRow({
       kind: "creator",
       key: creator.role,
+      changeKind: creator.kind,
       labelText: creator.label,
       noteL10nId: creator.reason ? LINKED_REASON_L10N[creator.reason] : undefined,
       before: creator.beforeText,
@@ -371,32 +381,52 @@ function renderCandidateOption(result, index) {
   badges.className = "candidate-badges";
   const sourceBadge = document.createElement("span");
   sourceBadge.className = "badge badge-source";
+  sourceBadge.dataset.source = result.source;
   sourceBadge.textContent = SOURCE_LABELS[result.source] ?? result.source;
   const scoreBadge = document.createElement("span");
   scoreBadge.className = "badge badge-score";
+  scoreBadge.dataset.scoreTier = result.score >= 0.85 ? "high" : result.score >= 0.6 ? "medium" : "low";
   scoreBadge.textContent = result.score.toFixed(3);
   badges.append(sourceBadge, scoreBadge);
 
   mainRow.append(titleWrap, badges);
   option.append(mainRow);
 
-  const metaParts = [];
-  if (result.year) metaParts.push(String(result.year));
-  if (result.venue) metaParts.push(result.venue);
-  if (result.authors?.length) {
-    const firstTwo = result.authors.slice(0, 2).join(", ");
-    metaParts.push(result.authors.length > 2 ? `${firstTwo} et al.` : firstTwo);
+  const metaItems = [];
+  if (result.year) {
+    const yearEl = document.createElement("span");
+    yearEl.className = "candidate-meta-item meta-year";
+    yearEl.textContent = String(result.year);
+    metaItems.push(yearEl);
   }
-  if (result.doi) metaParts.push(`DOI: ${result.doi}`);
-  else if (result.arxivId) metaParts.push(`arXiv: ${result.arxivId}`);
+  if (result.venue) {
+    const venueEl = document.createElement("span");
+    venueEl.className = "candidate-meta-item meta-venue";
+    venueEl.textContent = result.venue;
+    metaItems.push(venueEl);
+  }
+  if (result.authors?.length) {
+    const authorsEl = document.createElement("span");
+    authorsEl.className = "candidate-meta-item meta-authors";
+    const firstTwo = result.authors.slice(0, 2).join(", ");
+    if (result.authors.length > 2) {
+      document.l10n.setAttributes(authorsEl, "search-bibtex-authors-more", { authors: firstTwo });
+    } else {
+      authorsEl.textContent = firstTwo;
+    }
+    metaItems.push(authorsEl);
+  }
+  if (result.doi || result.arxivId) {
+    const idEl = document.createElement("span");
+    idEl.className = "candidate-meta-item meta-id";
+    idEl.textContent = result.doi ? `DOI: ${result.doi}` : `arXiv: ${result.arxivId}`;
+    metaItems.push(idEl);
+  }
 
-  if (metaParts.length) {
+  if (metaItems.length) {
     const metaRow = document.createElement("div");
     metaRow.className = "candidate-meta";
-    const metaText = document.createElement("span");
-    metaText.className = "candidate-meta-part";
-    metaText.textContent = metaParts.join(" · ");
-    metaRow.append(metaText);
+    metaRow.append(...metaItems);
     option.append(metaRow);
   }
   return option;
@@ -419,7 +449,10 @@ async function load() {
   }
   if (!results.length) {
     renderCandidatePlaceholder("search-bibtex-empty-candidates");
-    document.l10n.setAttributes(status, sourceErrors.length ? "search-bibtex-failed" : "search-bibtex-empty");
+    setSearchStatus(
+      sourceErrors.length ? "search-bibtex-failed" : "search-bibtex-empty",
+      sourceErrors.length ? "error" : "empty"
+    );
     return;
   }
 
@@ -443,7 +476,7 @@ async function load() {
     document.l10n.setAttributes(previewLabel, "search-bibtex-preview", {
       position: index + 1, count: results.length, source: result.source
     });
-    document.l10n.setAttributes(status, "search-bibtex-found", { count: results.length });
+    setSearchStatus("search-bibtex-found", "found", { count: results.length });
     void refreshCandidatePreview(index, result);
   }
 
@@ -521,7 +554,7 @@ async function load() {
   copyButton.addEventListener("click", () => {
     try {
       copy(preview.value);
-      document.l10n.setAttributes(status, "search-bibtex-copied");
+      setSearchStatus("search-bibtex-copied", "copied");
     } catch (error) {
       showError(String(error));
     }
@@ -646,6 +679,6 @@ async function load() {
 
 load().catch(error => {
   if (controller.signal.aborted) return;
-  document.l10n.setAttributes(status, "search-bibtex-failed");
+  setSearchStatus("search-bibtex-failed", "error");
   showError(String(error));
 });
