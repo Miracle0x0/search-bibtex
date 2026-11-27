@@ -44,7 +44,7 @@ export function createProgram(): Command {
     .name("search-bibtex")
     .description("Extract paper PDF metadata, search bibliographic sources, and choose a BibTeX entry.")
     .helpOption("-h, --help", "Display help for command.")
-    .version("0.1.0");
+    .version("0.1.1");
 
   program
     .command("config-defaults")

@@ -1,5 +1,11 @@
 # 变更记录
 
+## 0.1.1
+
+- CLI 和 Zotero 插件新增 OpenAlex、Semantic Scholar 和 Crossref 凭证配置。Semantic Scholar 改为按需启用。
+- 搜索会话按主机控制请求速率，遵守服务端指定的重试间隔，并在批量检索和更新时复用已下载的 BibTeX。
+- DBLP 主接口返回验证页时改用 SPARQL 检索。有 DOI 的论文可直接查询 OpenAlex 对应记录。
+
 ## 0.1.0
 
 - 统一 CLI 与 Zotero 8–10 插件的初始版本（`0.1.0`）。
