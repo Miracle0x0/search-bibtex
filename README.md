@@ -1,38 +1,46 @@
 # search-bibtex
 
-Language: [English](#english) | [中文](#中文)
+Language: [中文](#中文) | [English](#english)
 
 ## 中文
 
-`search-bibtex` 是一个独立的论文 PDF 到 BibTeX 命令行工具。它从本地论文 PDF 中提取 DOI、arXiv ID、标题、作者和年份，查询 DBLP、arXiv、Crossref、OpenAlex、DOI 内容协商、Semantic Scholar 以及可选的自定义 HTTP JSON 来源，然后按配置的来源优先级和字段权重排序候选结果。用户可以在终端中交互选择 BibTeX，也可以用 `--select-index` 做非交互选择。
+`search-bibtex` 用来帮你快速找齐并整理学术论文的 BibTeX 引用信息。把本地论文 PDF、论文标题或已有的 `.bib` 文件交给它，它会从多个公开书目数据库中检索候选条目、按匹配度排序，让你在终端里直接挑出最合适的一条，或者在脚本中自动提取。
 
-CLI 以多平台二进制分发，Zotero 插件打包为独立的 XPI。运行时代码不依赖 Paperlib，也不接入 Grok search；Grok search 只可作为开发期资料检索辅助工具。
+项目同时提供两个客户端，共享同一套检索引擎，且都不要求本机预装 Node.js：
 
-### 功能
+- **命令行工具（CLI）**：打包为各平台独立可执行文件，适合日常终端查阅、批量更新 `.bib` 文件或接入自动化脚本。
+- **Zotero 插件**：打包为独立的 `.xpi` 安装包，可直接在 Zotero 文献库中检索候选、对比字段差异并一键更新条目。详见 [Zotero 插件说明](zotero-plugin/README.md)。
 
-- 从论文 PDF 前若干页提取可搜索元数据。
-- 支持 PDF、论文标题字符串、stdin 标题输入和现有 `.bib` 文件更新。
-- 检索内置书目信息源：DBLP、arXiv、Crossref、OpenAlex、DOI、Semantic Scholar。
-- 支持声明式 `config.toml`，可配置来源顺序、排序权重、结果数量、并行搜索和自定义 HTTP JSON 来源。
-- 交互选择器支持 Vim 风格键位和过滤；脚本场景可直接选择 0-based index。
-- 更新 `.bib` 文件时保留原 citation key，只替换条目内容。
-- 网络失败、解析失败、无候选和无效配置会显式报错或写入 `sourceErrors`。
-- 在 Zotero 中使用已有条目元数据检索、预览 BibTeX、对比字段差异并交互式更新或撤销条目，也可直接复制 BibTeX。[Zotero 插件](zotero-plugin/README.md)
+### 主要功能
+
+- **多种输入方式**：支持本地论文 PDF（自动从前几页提取 DOI、arXiv 编号、标题、作者和年份）、单条或多条论文标题（命令行参数或标准输入），以及待整理的 `.bib` 文件。
+- **多源聚合与排序**：内置 DBLP、arXiv、Crossref、OpenAlex、DOI 内容协商和 Semantic Scholar 六个来源，按来源优先级和标题、作者、年份、标识符权重综合打分。
+- **自定义配置与扩展**：通过 `config.toml` 调整默认来源顺序、权重、结果数量和并行策略，也可以声明接入自定义的 HTTP JSON 书目接口。
+- **终端交互与脚本自动化**：交互式选择器支持 Vim 风格键位、实时过滤和 BibTeX 预览，确认后自动尝试复制到剪贴板；脚本场景下支持用 `--select-index` 直接输出结果。
+- **无损更新 `.bib` 文件**：刷新已有 `.bib` 中的书目信息时，完整保留你原本的 citation key，只替换条目内容。
+- **透明的错误反馈**：网络超时、接口限流、格式异常或配置有误时都会明确提示，并将单源失败记录在 `sourceErrors` 中，不会静默吞错或捏造条目。
+- **Zotero 集成**：在 Zotero 中右键条目即可检索候选、查看字段级变更预览，在事务中安全更新或撤销，保留原有的附件、标注、笔记、标签与分类。
 
 ### 安装
 
-二进制按平台和架构放在 `dist-bin/`：
+#### 方式一：下载预构建二进制
+
+仓库的 GitHub Releases（`main-latest`）提供各平台压缩包，解压后即可运行。如果你是从源码构建的，产物同样位于 `dist-bin/` 下：
 
 ```text
 dist-bin/<platform-arch>/search-bibtex
 dist-bin/<platform-arch>/search-bibtex.exe
 ```
 
-把对应平台目录加入 `PATH`，或直接用绝对路径运行。运行二进制不需要本机安装 Node.js。
+将对应平台目录加入 `PATH`，或直接通过绝对路径调用即可，无需安装 Node.js。
+
+#### 方式二：安装 Zotero 插件
+
+前往 [Zotero 插件说明](zotero-plugin/README.md) 查看 `search-bibtex.xpi` 的安装与构建步骤。
 
 ### 快速开始
 
-查看帮助和默认配置：
+查看命令帮助、内置默认配置和 TOML 配置样板：
 
 ```bash
 search-bibtex --help
@@ -40,13 +48,13 @@ search-bibtex config-defaults
 search-bibtex config-template
 ```
 
-从 PDF 提取元数据：
+仅检查从 PDF 提取出的元数据和生成的查询词：
 
 ```bash
 search-bibtex metadata paper.pdf
 ```
 
-搜索 PDF 并在 TTY 中选择候选；重定向或管道环境会输出 JSON：
+检索论文 PDF。在交互式终端中找到多条候选时会自动进入选择界面；如果是管道或重定向输出，则会直接打印 JSON：
 
 ```bash
 search-bibtex search paper.pdf \
@@ -55,20 +63,22 @@ search-bibtex search paper.pdf \
   --timeout 30
 ```
 
-直接输出第 0 个候选的 BibTeX：
+在脚本中直接取排名第一（索引为 `0`）的候选 BibTeX：
 
 ```bash
 search-bibtex select paper.pdf --select-index 0 --format bibtex
 ```
 
-从标题字符串搜索，多个标题默认用英文分号分隔：
+直接按论文标题检索。多个标题默认用英文分号 `;` 分隔，也支持从标准输入读取：
 
 ```bash
 search-bibtex search-title "Self-Instruct: Aligning Language Models with Self-Generated Instructions; DFlash: Block Diffusion for Flash Speculative Decoding"
-printf 'Self-Instruct: Aligning Language Models with Self-Generated Instructions; DFlash: Block Diffusion for Flash Speculative Decoding' | search-bibtex search-title
+
+printf 'Self-Instruct: Aligning Language Models with Self-Generated Instructions; DFlash: Block Diffusion for Flash Speculative Decoding' \
+  | search-bibtex search-title
 ```
 
-更新现有 BibTeX 文件并保留引用名：
+刷新已有的 `.bib` 文件并保留原 citation key（在终端中会逐条确认，非交互环境下自动采用排名第一的候选）：
 
 ```bash
 search-bibtex update references.bib --in-place
@@ -77,9 +87,9 @@ search-bibtex update references.bib --output updated.bib
 
 ### 配置
 
-默认配置文件路径是 `~/.config/search-bibtex/config.toml`。缺省路径文件不存在时会直接使用内置默认值；显式传入 `--config <path>` 且文件不存在时会报错。命令行参数优先于配置文件。
+默认配置文件位于 `~/.config/search-bibtex/config.toml`。如果默认路径下没有配置文件，程序会直接使用内置默认值；如果通过 `--config <path>` 手动指定了不存在的文件，则会报错退出。命令行参数始终优先于配置文件。
 
-最小配置：
+一份最精简的配置如下：
 
 ```toml
 [search]
@@ -96,33 +106,32 @@ identifier = 0.20
 source = 0.05
 ```
 
-完整配置说明见 [中文配置文档](docs/CONFIGURATION.zh-CN.md) 和 [English configuration docs](docs/CONFIGURATION.md)。
+更多选项及自定义 HTTP JSON 来源写法，请参阅 [中文配置说明](docs/CONFIGURATION.zh-CN.md) 或 [Configuration](docs/CONFIGURATION.md)。
 
-### CLI 命令
+### CLI 命令一览
 
-| Command | 用途 |
+| 命令 | 说明 |
 |---|---|
-| `config-defaults` | 输出默认搜索和排序配置 JSON。 |
-| `config-template` | 输出可修改的 TOML 配置样板。 |
-| `metadata <pdf>` | 从 PDF 提取元数据和查询候选。 |
-| `search <pdf>` | 搜索并排序候选。成功后，TTY 中有多个候选时进入选择器，其他情况输出 JSON。 |
-| `select <pdf>` | 搜索后交互选择，或用 `--select-index` 输出指定候选。 |
-| `search-title [titles...]` | 从标题字符串或 stdin 搜索候选。 |
-| `update <bibtex>` | 刷新现有 `.bib` 文件条目并保留 citation key。 |
+| `config-defaults` | 以 JSON 格式输出内置的默认搜索与排序配置。 |
+| `config-template` | 输出一份可直接保存修改的 `config.toml` 样板。 |
+| `metadata <pdf>` | 提取 PDF 前几页的元数据并展示即将用于检索的查询词。 |
+| `search <pdf>` | 检索并排序候选条目；终端中有多条结果时打开选择器，其余情况输出 JSON。 |
+| `select <pdf>` | 检索后进入交互选择，或配合 `--select-index` 直接输出单条结果。 |
+| `search-title [titles...]` | 根据标题字符串或标准输入检索候选条目。 |
+| `update <bibtex>` | 按标题模糊匹配并刷新现有 `.bib` 条目，同时保留原 citation key。 |
 
-交互选择器键位：
+交互选择器常用键位：
 
 ```text
-j / Down     向下移动
-k / Up       向上移动
-g            跳到第一项
-G            跳到最后一项
-/            编辑过滤词（可直接输入 j、k、q 和 /）
-Ctrl-O       切换简短或展开的 BibTeX 预览
-Enter        确认过滤或选择当前候选
-Esc          编辑时清空过滤词并返回列表，浏览时取消选择
-q            浏览时取消选择
-Ctrl-C       取消选择
+j / Down      向下移动
+k / Up        向上移动
+g / Home      跳到第一项
+G / End       跳到最后一项
+/             进入过滤输入模式（此时 j、k、q、/ 均作为普通字符输入）
+Ctrl-O        切换精简或完整的 BibTeX 预览
+Enter         过滤模式下确认过滤词；浏览模式下选定当前候选
+Esc           过滤模式下清空过滤词并返回列表；浏览模式下取消选择
+q / Ctrl-C    取消选择
 ```
 
 ### 从源码构建
@@ -133,65 +142,76 @@ pnpm build
 pnpm build:binary
 ```
 
-也可以使用 Makefile：
+也可以直接使用 Makefile：
 
 ```bash
 make install
 make build
-make binary
-make build-binaries
+make binary          # 仅构建当前平台二进制
+make build-binaries  # 构建全部目标平台二进制
 ```
 
-`make binary` 生成当前平台二进制，`make build-binaries` 生成全部平台目标。
+### 相关文档
 
-### 开发文档
-
-- [CLI 与 Zotero 开发指南](CONTRIBUTING.zh-CN.md) / [Developer guide](CONTRIBUTING.md)
-- [配置](docs/CONFIGURATION.zh-CN.md) / [Configuration](docs/CONFIGURATION.md)
-- [架构](docs/ARCHITECTURE.zh-CN.md) / [Architecture](docs/ARCHITECTURE.md)
-- [测试](docs/TESTING.zh-CN.md) / [Testing](docs/TESTING.md)
-- [发布](RELEASING.zh-CN.md) / [Releasing](RELEASING.md)
+- [Zotero 插件说明](zotero-plugin/README.md)
+- [开发指南](CONTRIBUTING.zh-CN.md) / [Developer Guide](CONTRIBUTING.md)
+- [配置说明](docs/CONFIGURATION.zh-CN.md) / [Configuration](docs/CONFIGURATION.md)
+- [架构说明](docs/ARCHITECTURE.zh-CN.md) / [Architecture](docs/ARCHITECTURE.md)
+- [测试说明](docs/TESTING.zh-CN.md) / [Testing](docs/TESTING.md)
+- [发布流程](RELEASING.zh-CN.md) / [Releasing](RELEASING.md)
 - [变更记录](CHANGELOG.zh-CN.md) / [Changelog](CHANGELOG.md)
 
-### 限制
+### 使用须知与限制
 
-PDF 文本抽取依赖文件本身的可抽取文本质量；扫描版 PDF 需要先做 OCR。Semantic Scholar 匿名访问可能触发限流，限流会显示为源错误。外部书目信息源的 BibTeX 风格不完全一致，本工具保留源返回的 BibTeX，只做必要的首尾空白规范化。
+- **PDF 文本质量**：元数据提取依赖 PDF 内嵌文本。纯图片扫描版 PDF 需要先经过 OCR 处理。
+- **Semantic Scholar 限流**：匿名访问 Semantic Scholar 时偶尔会遇到限流（HTTP 429）。这类失败会作为单源错误提示，不影响其他来源返回结果；如果经常遇到，可以将其从 `source_priority` 中移出。
+- **BibTeX 格式差异**：各外部数据库返回的字段风格不尽相同。`search-bibtex` 会保留原始来源的 BibTeX 内容，仅做必要的首尾空白整理。
 
 ### 许可证
 
-MIT，见 [LICENSE](LICENSE)。
+本项目基于 MIT 协议开源，详见 [LICENSE](LICENSE)。
+
+---
 
 ## English
 
-`search-bibtex` is a standalone CLI that turns academic paper PDFs into BibTeX candidates. It extracts DOI, arXiv ID, title, authors, and year from local PDFs, searches DBLP, arXiv, Crossref, OpenAlex, DOI content negotiation, Semantic Scholar, and optional custom HTTP JSON sources, then ranks candidates by configured source priority and field weights. Users can choose a result interactively in the terminal or select a 0-based result index for scripts.
+`search-bibtex` helps you find, rank, and keep clean BibTeX entries for academic papers. Give it a local PDF, a paper title, or an existing `.bib` file, and it searches multiple public bibliography sources, ranks the matches, and lets you pick the right entry interactively or from a script.
 
-The CLI is distributed as platform-specific binaries. The Zotero plugin is packaged separately as an XPI. Runtime code does not depend on Paperlib and does not integrate Grok search; Grok search may only be used as a development-time research aid.
+The project ships two clients backed by the same search engine, neither of which requires Node.js on the user's machine:
+
+- **CLI**: distributed as standalone per-platform binaries for terminal lookup, batch `.bib` refreshing, and scripting.
+- **Zotero plugin**: packaged as an `.xpi` add-on so you can search candidates, inspect field-level diffs, and update items directly inside Zotero. See the [Zotero plugin guide](zotero-plugin/README.md).
 
 ### Features
 
-- Extract searchable metadata from the first pages of paper PDFs.
-- Search from PDFs, title strings, stdin title input, or existing `.bib` files.
-- Query built-in sources: DBLP, arXiv, Crossref, OpenAlex, DOI, and Semantic Scholar.
-- Configure source order, ranking weights, result limits, parallel search, and custom HTTP JSON sources through `config.toml`.
-- Use a Vim-style interactive selector with filtering, or choose a result by index for automation.
-- Refresh `.bib` entries while preserving original citation keys.
-- Surface network failures, parse failures, empty results, and invalid config as explicit errors or `sourceErrors`.
-- Search from a Zotero library item, preview BibTeX and field-level diffs, interactively update or undo the item, or copy its BibTeX. [Zotero plugin](zotero-plugin/README.md)
+- **Flexible inputs**: works with local PDFs (extracting DOI, arXiv ID, title, authors, and year from the opening pages), title strings via CLI arguments or stdin, and existing `.bib` files.
+- **Multi-source search and ranking**: queries DBLP, arXiv, Crossref, OpenAlex, DOI content negotiation, and Semantic Scholar, scoring candidates by source priority alongside title, author, year, and identifier matches.
+- **Configurable and extensible**: customize source order, ranking weights, result limits, and parallelism in `config.toml`, or plug in your own HTTP JSON bibliography endpoints.
+- **Interactive terminal UI and script-friendly output**: browse results with Vim-style keys, live filtering, and BibTeX preview (with automatic clipboard copy on confirmation), or pick a 0-based index with `--select-index` in scripts.
+- **Key-preserving `.bib` updates**: refresh stale entries in an existing `.bib` file without changing your citation keys.
+- **Clear error reporting**: network timeouts, rate limits, malformed responses, and invalid configs are surfaced explicitly (with per-source failures recorded in `sourceErrors`) rather than hidden behind fabricated results.
+- **Zotero integration**: right-click any library item in Zotero to search candidates, review field-by-field changes, and apply or undo updates transactionally while keeping attachments, annotations, notes, tags, and collections intact.
 
-### Install
+### Installation
 
-Binaries are grouped by platform and architecture under `dist-bin/`:
+#### Option 1: Standalone CLI Binary
+
+Prebuilt archives are published under GitHub Releases (`main-latest`). If you build from source, binaries are placed under `dist-bin/`:
 
 ```text
 dist-bin/<platform-arch>/search-bibtex
 dist-bin/<platform-arch>/search-bibtex.exe
 ```
 
-Add the matching directory to `PATH`, or run the binary by absolute path. Running the binary does not require Node.js on the target machine.
+Add the directory for your platform to `PATH`, or invoke the binary directly. Node.js is not required to run it.
+
+#### Option 2: Zotero Plugin
+
+See [zotero-plugin/README.md](zotero-plugin/README.md) for instructions on installing or building `search-bibtex.xpi`.
 
 ### Quick Start
 
-Inspect help and defaults:
+Check CLI help, built-in defaults, and a starter TOML config:
 
 ```bash
 search-bibtex --help
@@ -199,13 +219,13 @@ search-bibtex config-defaults
 search-bibtex config-template
 ```
 
-Extract PDF metadata:
+Inspect the metadata and search queries extracted from a PDF:
 
 ```bash
 search-bibtex metadata paper.pdf
 ```
 
-Search a PDF and choose in a TTY; redirected or piped output is JSON:
+Search a PDF. When multiple candidates are found in an interactive terminal, the selector opens automatically; when piped or redirected, full JSON is written to stdout:
 
 ```bash
 search-bibtex search paper.pdf \
@@ -214,20 +234,22 @@ search-bibtex search paper.pdf \
   --timeout 30
 ```
 
-Print the first ranked candidate as BibTeX:
+Print the top-ranked candidate (index `0`) directly as BibTeX for scripts:
 
 ```bash
 search-bibtex select paper.pdf --select-index 0 --format bibtex
 ```
 
-Search from title strings. Multiple titles are split by semicolon by default:
+Search by paper title instead of a PDF. Multiple titles are split by `;` by default, and stdin is supported:
 
 ```bash
 search-bibtex search-title "Self-Instruct: Aligning Language Models with Self-Generated Instructions; DFlash: Block Diffusion for Flash Speculative Decoding"
-printf 'Self-Instruct: Aligning Language Models with Self-Generated Instructions; DFlash: Block Diffusion for Flash Speculative Decoding' | search-bibtex search-title
+
+printf 'Self-Instruct: Aligning Language Models with Self-Generated Instructions; DFlash: Block Diffusion for Flash Speculative Decoding' \
+  | search-bibtex search-title
 ```
 
-Refresh an existing BibTeX file while keeping citation keys:
+Refresh an existing `.bib` file while keeping its citation keys (confirms entry by entry in a terminal, or automatically picks the top match when non-interactive):
 
 ```bash
 search-bibtex update references.bib --in-place
@@ -236,9 +258,9 @@ search-bibtex update references.bib --output updated.bib
 
 ### Configuration
 
-The default config path is `~/.config/search-bibtex/config.toml`. A missing default-path config file is skipped and built-in defaults are used; an explicitly provided missing `--config <path>` fails. CLI flags override config file values.
+By default, `search-bibtex` looks for `~/.config/search-bibtex/config.toml`. If that file does not exist, built-in defaults are used automatically. Passing a missing path with `--config <path>` exits with an error. CLI flags always override config file settings.
 
-Minimal config:
+Minimal example:
 
 ```toml
 [search]
@@ -255,33 +277,32 @@ identifier = 0.20
 source = 0.05
 ```
 
-Full reference: [Configuration](docs/CONFIGURATION.md) and [中文配置文档](docs/CONFIGURATION.zh-CN.md).
+For all options and custom HTTP JSON source definitions, see [Configuration](docs/CONFIGURATION.md) or [中文配置说明](docs/CONFIGURATION.zh-CN.md).
 
 ### CLI Commands
 
 | Command | Purpose |
 |---|---|
-| `config-defaults` | Print default search and ranking preferences as JSON. |
-| `config-template` | Print a TOML configuration template. |
-| `metadata <pdf>` | Extract PDF metadata and generated search queries. |
-| `search <pdf>` | Search and rank candidates. On success, open the selector for multiple candidates in a TTY or print JSON otherwise. |
-| `select <pdf>` | Search and choose interactively, or print one candidate with `--select-index`. |
-| `search-title [titles...]` | Search from title strings or stdin. |
-| `update <bibtex>` | Refresh existing `.bib` entries while preserving citation keys. |
+| `config-defaults` | Print the built-in search and ranking defaults as JSON. |
+| `config-template` | Print a ready-to-edit `config.toml` template. |
+| `metadata <pdf>` | Extract metadata and generated search queries from the opening pages of a PDF. |
+| `search <pdf>` | Search and rank candidates; opens the interactive selector in a TTY when multiple results are found, or outputs JSON otherwise. |
+| `select <pdf>` | Search and choose interactively, or print a single result with `--select-index`. |
+| `search-title [titles...]` | Search by title strings passed as arguments or piped via stdin. |
+| `update <bibtex>` | Refresh entries in an existing `.bib` file while keeping original citation keys. |
 
 Interactive selector keys:
 
 ```text
-j / Down     Move down
-k / Up       Move up
-g            Jump to first item
-G            Jump to last item
-/            Edit the filter (j, k, q and / are literal text here)
-Ctrl-O       Toggle compact or expanded BibTeX preview
-Enter        Confirm filter or choose current candidate
-Esc          Clear the filter while editing, cancel while browsing
-q            Cancel while browsing
-Ctrl-C       Cancel selection
+j / Down      Move down
+k / Up        Move up
+g / Home      Jump to first item
+G / End       Jump to last item
+/             Edit the filter (j, k, q, and / are typed literally here)
+Ctrl-O        Toggle compact or full BibTeX preview
+Enter         Apply the filter while editing, or pick the highlighted candidate
+Esc           Clear the filter while editing, or cancel while browsing
+q / Ctrl-C    Cancel selection
 ```
 
 ### Build from Source
@@ -292,30 +313,31 @@ pnpm build
 pnpm build:binary
 ```
 
-Makefile entry points are also available:
+Or use the Makefile shortcuts:
 
 ```bash
 make install
 make build
-make binary
-make build-binaries
+make binary          # Build for the current platform
+make build-binaries  # Build for all configured targets
 ```
 
-`make binary` builds the current-platform binary. `make build-binaries` builds every configured platform target.
+### Documentation
 
-### Development Docs
-
-- [Developer guide for CLI and Zotero](CONTRIBUTING.md) / [中文开发指南](CONTRIBUTING.zh-CN.md)
-- [Configuration](docs/CONFIGURATION.md) / [配置](docs/CONFIGURATION.zh-CN.md)
-- [Architecture](docs/ARCHITECTURE.md) / [架构](docs/ARCHITECTURE.zh-CN.md)
-- [Testing](docs/TESTING.md) / [测试](docs/TESTING.zh-CN.md)
-- [Releasing](RELEASING.md) / [发布](RELEASING.zh-CN.md)
+- [Zotero Plugin](zotero-plugin/README.md)
+- [Developer Guide](CONTRIBUTING.md) / [开发指南](CONTRIBUTING.zh-CN.md)
+- [Configuration](docs/CONFIGURATION.md) / [配置说明](docs/CONFIGURATION.zh-CN.md)
+- [Architecture](docs/ARCHITECTURE.md) / [架构说明](docs/ARCHITECTURE.zh-CN.md)
+- [Testing](docs/TESTING.md) / [测试说明](docs/TESTING.zh-CN.md)
+- [Releasing](RELEASING.md) / [发布流程](RELEASING.zh-CN.md)
 - [Changelog](CHANGELOG.md) / [变更记录](CHANGELOG.zh-CN.md)
 
-### Limits
+### Known Limitations
 
-PDF extraction depends on embedded text quality; scanned PDFs need OCR first. Anonymous Semantic Scholar requests may be rate-limited and will appear as source errors. External bibliography sources use different BibTeX styles; this tool preserves source BibTeX and only normalizes surrounding whitespace.
+- **PDF text quality**: metadata extraction relies on embedded text. Scanned image-only PDFs need OCR first.
+- **Semantic Scholar rate limits**: anonymous requests to Semantic Scholar can hit rate limits (HTTP 429). These appear as per-source errors without blocking other sources; if you run into them often, omit `semantic-scholar` from `source_priority`.
+- **BibTeX style variations**: external databases format BibTeX differently. `search-bibtex` keeps the source BibTeX as returned and only normalizes surrounding whitespace.
 
 ### License
 
-MIT, see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

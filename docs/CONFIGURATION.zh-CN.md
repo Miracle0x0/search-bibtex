@@ -1,20 +1,23 @@
-# 配置
+# 配置说明
 
-`search-bibtex` 从配置文件和命令行参数读取搜索设置。优先级是：
+`search-bibtex` 支持通过配置文件和命令行参数自定义检索行为，优先级从高到低依次为：
 
-1. 命令行参数，例如 `--limit`、`--timeout`、`--source-priority`、`--weights`、`--parallel`、`--no-parallel`。
+1. 命令行参数（例如 `--limit`、`--timeout`、`--source-priority`、`--weights`、`--parallel`、`--no-parallel`）。
 2. TOML 配置文件。
 3. 内置默认值。
 
-默认配置文件路径是 `~/.config/search-bibtex/config.toml`。默认路径文件不存在时会跳过配置文件；显式传入 `--config <path>` 且文件不存在时会失败。
+默认配置文件路径为 `~/.config/search-bibtex/config.toml`。当默认路径下没有配置文件时，程序会自动使用内置默认值；但如果通过 `--config <path>` 手动指定了不存在或无法读取的文件，命令会直接报错退出。
 
-## 生成样板
+## 生成配置样板
+
+可以直接将内置样板写入默认路径，再按需修改：
 
 ```bash
+mkdir -p ~/.config/search-bibtex
 search-bibtex config-template > ~/.config/search-bibtex/config.toml
 ```
 
-样板内容等价于内置默认值：
+样板内容与内置默认值完全一致：
 
 ```toml
 [search]
@@ -33,14 +36,14 @@ source = 0.05
 
 ## 搜索设置
 
-| TOML key | CLI override | 默认值 | 说明 |
+| 配置项 | 对应的命令行参数 | 默认值 | 说明 |
 |---|---|---|---|
-| `search.limit` | `--limit <count>` | `10` | 返回的最大排序候选数。 |
-| `search.timeout_seconds` | `--timeout <seconds>` | `30` | 搜索阶段超时秒数。并行模式下按请求计算，串行模式下按总搜索阶段计算。 |
-| `search.parallel` | `--parallel` / `--no-parallel` | `true` | 是否并行查询来源。 |
-| `search.source_priority` | `--source-priority <sources>` | `["dblp", "arxiv", "crossref", "openalex", "doi", "semantic-scholar"]` | 来源查询和来源分排序顺序。 |
+| `search.limit` | `--limit <count>` | `10` | 最多返回的候选条目数量。 |
+| `search.timeout_seconds` | `--timeout <seconds>` | `30` | 超时时间（秒）。并行模式下按单次请求计算，串行模式下按整个检索阶段总耗时计算。 |
+| `search.parallel` | `--parallel` / `--no-parallel` | `true` | 是否同时向多个来源发起并行检索。 |
+| `search.source_priority` | `--source-priority <sources>` | `["dblp", "arxiv", "crossref", "openalex", "doi", "semantic-scholar"]` | 参与检索的来源列表及其优先顺序。 |
 
-内置来源：
+内置来源包括：
 
 ```text
 dblp
@@ -51,7 +54,7 @@ doi
 semantic-scholar
 ```
 
-`source_priority` 可以引用启用的自定义来源名称。未知来源会触发配置错误，不会被静默忽略。
+`source_priority` 也可以包含已启用的自定义来源名称。如果列表中出现了未知或已禁用的来源名，程序会直接抛出配置错误，不会静默忽略。
 
 ## 排序权重
 
@@ -64,17 +67,17 @@ identifier = 0.20
 source = 0.05
 ```
 
-| Weight | 说明 |
+| 权重项 | 含义 |
 |---|---|
-| `title` | PDF 或标题输入与候选标题的相似度。 |
-| `author` | 作者重合度。 |
-| `year` | 年份匹配。 |
-| `identifier` | DOI 或 arXiv ID 匹配。 |
-| `source` | 来源优先级得分。 |
+| `title` | 输入标题与候选标题的文本相似度。 |
+| `author` | 作者列表重合度。 |
+| `year` | 发表年份匹配度。 |
+| `identifier` | DOI 或 arXiv 编号精确匹配。 |
+| `source` | 来源在 `source_priority` 中的排位加分。 |
 
-权重必须是非负数字。工具不会自动归一化权重；数值越大，该字段对最终排序影响越高。
+所有权重都必须为非负数。程序不会对权重做自动归一化，数值越大，该维度对最终排名的影响就越高。
 
-命令行覆盖示例：
+也可以在单次执行时用命令行参数临时覆盖部分或全部权重：
 
 ```bash
 search-bibtex search paper.pdf \
@@ -83,7 +86,9 @@ search-bibtex search paper.pdf \
 
 ## 自定义 HTTP JSON 来源
 
-自定义来源使用 `[[sources]]` 数组定义。当前支持的 `kind` 是 `http-json`。自定义来源名称必须由字母、数字、点、下划线或短横线组成，不能复用内置来源名。
+如果想接入额外的书目检索接口，可以在 `config.toml` 中通过 `[[sources]]` 声明自定义来源。目前支持的 `kind` 为 `http-json`。
+
+自定义来源的 `name` 需以字母或数字开头，可包含字母、数字、点、下划线或短横线，且不能与内置来源重名。配置完成后，记得把该名称加入 `search.source_priority`，检索时才会真正调用它。
 
 ```toml
 [[sources]]
@@ -114,22 +119,22 @@ accept = "application/x-bibtex"
 
 ### 搜索 URL 模板变量
 
-| Variable | 来源 |
+| 变量 | 取值说明 |
 |---|---|
-| `{title}` | 当前元数据标题。 |
-| `{doi}` | 当前元数据 DOI。 |
-| `{arxiv}` | 当前元数据 arXiv ID。 |
-| `{year}` | 当前元数据年份。 |
-| `{limit}` | 当前搜索结果数量限制。 |
-| `{query}` | 生成查询列表中的第一个查询值。 |
+| `{title}` | 提取或传入的论文标题。 |
+| `{doi}` | 提取到的 DOI。 |
+| `{arxiv}` | 提取到的 arXiv 编号。 |
+| `{year}` | 提取到的发表年份。 |
+| `{limit}` | 当前生效的最大候选数。 |
+| `{query}` | 查询生成器排在第一位的查询字符串。 |
 
-模板变量会被 URL 编码。变量缺失时命令会报错。
+所有变量在填入 URL 前都会自动做 URL 编码。如果当前论文缺少模板所需的某个变量，该来源会直接报错，避免发出无效请求。
 
-### 响应字段
+### 响应字段映射
 
-`items_path` 使用点分路径读取响应中的数组。数组字段可以直接展开；数字路径段用于数组下标。`"."` 或 `"$"` 表示响应根对象。
+`items_path` 使用点分路径定位 JSON 响应里的结果数组。如果响应根本身就是数组，可以写 `"."` 或 `"$"`；数字段（如 `authors.0.name`）用于按索引访问数组元素；对对象数组直接继续向下取字段（如 `authors.name`）会自动展开提取。
 
-`sources.response.fields.title` 是必填字段。其他字段可选：
+`sources.response.fields.title` 为必填项，其余字段均为可选：
 
 ```text
 source_id
@@ -141,18 +146,20 @@ venue
 url
 ```
 
-没有标题的响应项会被跳过。路径错误、响应项不是对象、`items_path` 未解析为数组等问题会作为真实错误暴露。
+缺少标题的记录会被自动跳过。如果路径语法有误、`items_path` 解析结果不是数组或数组元素不是对象，都会作为明确的源错误上报。
 
-### BibTeX 策略
+### BibTeX 获取策略
 
-| Strategy | 配置 | 行为 |
+| 策略 | 配置项 | 行为说明 |
 |---|---|---|
-| `doi` | `strategy = "doi"` | 使用候选 DOI 通过 DOI 内容协商获取 BibTeX。 |
-| `url` | `strategy = "url"`、`url_template`、可选 `accept` | 按记录字段渲染 URL 并抓取 BibTeX。 |
-| `generate` | `strategy = "generate"` | 根据候选记录生成 BibTeX。 |
+| `doi` | `strategy = "doi"` | 使用候选条目的 DOI，通过 DOI 内容协商获取 BibTeX。 |
+| `url` | `strategy = "url"`、`url_template`、可选 `accept`（默认为 `application/x-bibtex`） | 根据候选字段渲染 URL 并请求 BibTeX 文本。 |
+| `generate` | `strategy = "generate"` | 直接根据归一化后的候选元数据生成 BibTeX。 |
 
-`url_template` 支持 `{sourceId}`、`{title}`、`{doi}`、`{arxiv}`、`{year}`、`{venue}` 和 `{url}`。缺失变量会报错。
+`url_template` 支持 `{sourceId}`、`{title}`、`{doi}`、`{arxiv}`、`{year}`、`{venue}` 和 `{url}`。若记录缺少模板所需变量，会针对该记录报错。
 
-## 命令行为
+## 各命令的配置加载行为
 
-`metadata` 只读取 PDF，不读取配置文件。`search`、`select`、`search-title` 和 `update` 会读取配置文件，并允许命令行参数覆盖配置。`update` 在非交互环境下自动使用排序第一的候选；交互环境下逐条确认，未匹配条目保持原样。
+- `metadata` 仅解析本地 PDF 文件，不加载配置文件。
+- `search`、`select`、`search-title` 和 `update` 都会加载配置文件，并允许通过命令行参数覆盖相应项。
+- `update` 在交互式终端中会逐条展示候选供你确认（同时提供保留原条目的选项）；在非交互环境下则自动选用排名第一的候选。未匹配到候选的条目会原样保留。

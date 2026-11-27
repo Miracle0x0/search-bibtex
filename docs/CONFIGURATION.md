@@ -1,20 +1,23 @@
 # Configuration
 
-`search-bibtex` reads search settings from config files and CLI flags. Precedence is:
+`search-bibtex` resolves search settings in the following priority order (highest first):
 
-1. CLI flags, such as `--limit`, `--timeout`, `--source-priority`, `--weights`, `--parallel`, and `--no-parallel`.
-2. TOML config file.
+1. CLI flags (such as `--limit`, `--timeout`, `--source-priority`, `--weights`, `--parallel`, and `--no-parallel`).
+2. Your TOML configuration file.
 3. Built-in defaults.
 
-The default config path is `~/.config/search-bibtex/config.toml`. A missing file at that default path is skipped. A missing explicit `--config <path>` fails.
+By default, the CLI looks for `~/.config/search-bibtex/config.toml`. If no file exists at that default location, it silently falls back to the built-in defaults. If you explicitly pass `--config <path>` and that file is missing or unreadable, the command exits with an error.
 
-## Template
+## Generating a Starter Config
+
+You can export the default template directly into the default location:
 
 ```bash
+mkdir -p ~/.config/search-bibtex
 search-bibtex config-template > ~/.config/search-bibtex/config.toml
 ```
 
-The template matches the built-in defaults:
+The generated template matches the built-in defaults:
 
 ```toml
 [search]
@@ -36,9 +39,9 @@ source = 0.05
 | TOML key | CLI override | Default | Description |
 |---|---|---|---|
 | `search.limit` | `--limit <count>` | `10` | Maximum number of ranked candidates to return. |
-| `search.timeout_seconds` | `--timeout <seconds>` | `30` | Search-stage timeout in seconds. In parallel mode it applies per request; in serial mode it applies to the whole search stage. |
-| `search.parallel` | `--parallel` / `--no-parallel` | `true` | Whether to query sources in parallel. |
-| `search.source_priority` | `--source-priority <sources>` | `["dblp", "arxiv", "crossref", "openalex", "doi", "semantic-scholar"]` | Source query order and source-score order. |
+| `search.timeout_seconds` | `--timeout <seconds>` | `30` | Timeout in seconds. Applies per request in parallel mode, or to the entire search stage in serial mode. |
+| `search.parallel` | `--parallel` / `--no-parallel` | `true` | Whether to query sources concurrently. |
+| `search.source_priority` | `--source-priority <sources>` | `["dblp", "arxiv", "crossref", "openalex", "doi", "semantic-scholar"]` | Which sources to query, and in what priority order. |
 
 Built-in sources:
 
@@ -51,7 +54,7 @@ doi
 semantic-scholar
 ```
 
-`source_priority` may reference enabled custom source names. Unknown sources raise a config error instead of being ignored.
+`source_priority` can include any enabled custom source name alongside built-in sources. Referencing an unknown or disabled source raises a configuration error instead of being silently ignored.
 
 ## Ranking Weights
 
@@ -64,17 +67,17 @@ identifier = 0.20
 source = 0.05
 ```
 
-| Weight | Description |
+| Weight | What it measures |
 |---|---|
-| `title` | Similarity between input metadata and candidate title. |
-| `author` | Author overlap. |
-| `year` | Year match. |
-| `identifier` | DOI or arXiv ID match. |
-| `source` | Source-priority score. |
+| `title` | Similarity between the input title and the candidate title. |
+| `author` | Overlap between extracted authors and candidate authors. |
+| `year` | Publication year match. |
+| `identifier` | Exact DOI or arXiv ID match. |
+| `source` | Bonus based on the source's position in `source_priority`. |
 
-Weights must be non-negative numbers. The tool does not normalize them; larger values give a field more influence over the final ranking.
+Weights must be non-negative numbers. They are not automatically normalized—higher values simply give a field more influence in the final score.
 
-CLI override example:
+You can override individual weights from the command line:
 
 ```bash
 search-bibtex search paper.pdf \
@@ -83,7 +86,9 @@ search-bibtex search paper.pdf \
 
 ## Custom HTTP JSON Sources
 
-Custom sources are defined in the `[[sources]]` array. The currently supported `kind` is `http-json`. A custom source name may contain letters, numbers, dots, underscores, and dashes, and cannot reuse a built-in source name.
+You can connect additional bibliography APIs by declaring `[[sources]]` entries in `config.toml`. Currently, `kind = "http-json"` is supported.
+
+Each custom source needs a unique `name` made of letters, digits, dots, underscores, or dashes (starting with a letter or digit), and it cannot collide with a built-in source name. Don't forget to add the custom source name to `search.source_priority` so it actually gets queried.
 
 ```toml
 [[sources]]
@@ -112,24 +117,24 @@ url_template = "https://example.test/bibtex/{sourceId}"
 accept = "application/x-bibtex"
 ```
 
-### Search URL Variables
+### Search URL Template Variables
 
 | Variable | Value |
 |---|---|
-| `{title}` | Current metadata title. |
-| `{doi}` | Current metadata DOI. |
-| `{arxiv}` | Current metadata arXiv ID. |
-| `{year}` | Current metadata year. |
-| `{limit}` | Current result limit. |
-| `{query}` | The first generated search query value. |
+| `{title}` | Extracted or provided paper title. |
+| `{doi}` | Extracted DOI. |
+| `{arxiv}` | Extracted arXiv ID. |
+| `{year}` | Extracted publication year. |
+| `{limit}` | Active result limit. |
+| `{query}` | First generated search query value. |
 
-Template values are URL-encoded. Missing variables fail the command.
+All template values are URL-encoded automatically. If a URL references a variable that isn't available for the current paper, that source reports an error rather than sending a broken request.
 
-### Response Fields
+### Mapping Response Fields
 
-`items_path` is a dot path to the response array. Array fields can be flattened; numeric path segments index arrays. `"."` and `"$"` refer to the response root.
+`items_path` uses dot notation to locate the array of results inside the JSON response. You can use `"."` or `"$"` when the root of the response is itself an array, numeric segments (such as `authors.0.name`) to index arrays, and dot segments across arrays to flatten nested lists (such as `authors.name`).
 
-`sources.response.fields.title` is required. Other fields are optional:
+`sources.response.fields.title` is required. All other fields are optional:
 
 ```text
 source_id
@@ -141,18 +146,20 @@ venue
 url
 ```
 
-Items without a title are skipped. Bad paths, non-object response items, and an `items_path` that does not resolve to an array are exposed as real errors.
+Entries without a title are skipped. Malformed paths, non-object items, or an `items_path` that does not resolve to an array are surfaced as source errors.
 
-### BibTeX Strategies
+### BibTeX Retrieval Strategies
 
-| Strategy | Config | Behavior |
+| Strategy | Required / optional keys | Behavior |
 |---|---|---|
-| `doi` | `strategy = "doi"` | Fetch BibTeX for the candidate DOI through DOI content negotiation. |
-| `url` | `strategy = "url"`, `url_template`, optional `accept` | Render a record URL and fetch BibTeX from it. |
-| `generate` | `strategy = "generate"` | Generate BibTeX from the normalized candidate record. |
+| `doi` | `strategy = "doi"` | Fetch BibTeX via DOI content negotiation using the candidate's DOI. |
+| `url` | `strategy = "url"`, `url_template`, optional `accept` (defaults to `application/x-bibtex`) | Render a per-record URL and fetch BibTeX from it. |
+| `generate` | `strategy = "generate"` | Generate a BibTeX entry directly from the normalized candidate fields. |
 
-`url_template` supports `{sourceId}`, `{title}`, `{doi}`, `{arxiv}`, `{year}`, `{venue}`, and `{url}`. Missing variables fail the command.
+`url_template` supports `{sourceId}`, `{title}`, `{doi}`, `{arxiv}`, `{year}`, `{venue}`, and `{url}`. Missing variables raise an error for that record.
 
-## Command Behavior
+## How Commands Use Configuration
 
-`metadata` only reads the PDF and does not load config. `search`, `select`, `search-title`, and `update` load config and allow CLI flags to override it. `update` automatically uses the top-ranked candidate outside an interactive TTY; in an interactive TTY it confirms each entry, and unmatched entries remain unchanged.
+- `metadata` only inspects the local PDF and does not load any configuration file.
+- `search`, `select`, `search-title`, and `update` load configuration and allow CLI flags to override individual settings.
+- `update` prompts you to confirm each entry interactively in a TTY (with an option to keep the original entry as-is). Outside a TTY, it automatically applies the top-ranked candidate. Entries with no matches are left untouched.

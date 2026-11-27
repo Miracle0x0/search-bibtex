@@ -1,8 +1,10 @@
 # Releasing
 
-The GitHub release workflow publishes CLI binaries from `dist-bin/<platform-arch>/`. The Zotero XPI has its own version in `zotero-plugin/package.json` and is packaged separately. [Plugin build](zotero-plugin/README.md#构建)
+The GitHub Actions release workflow packages CLI binaries from `dist-bin/<platform-arch>/` and publishes them to the `main-latest` release. The Zotero plugin tracks its own version in `zotero-plugin/package.json` and is packaged separately as an `.xpi` (see the [plugin build guide](zotero-plugin/README.md#build-from-source)).
 
 ## Pre-Release Verification
+
+Run the full check suite before cutting a release:
 
 ```bash
 make test
@@ -13,20 +15,20 @@ make test-e2e
 git diff --check
 ```
 
-Inspect the change scope:
+Review the exact diff and working tree state:
 
 ```bash
 git diff
 git status --short --branch
 ```
 
-If a commit is needed, inspect recent commit style first:
+If you are creating a commit, check recent commit messages first to match repository conventions:
 
 ```bash
 git log -n 5 --oneline
 ```
 
-## Build
+## Clean Build
 
 ```bash
 make clean
@@ -34,7 +36,7 @@ make install
 make build-binaries
 ```
 
-Output directories:
+Expected binary outputs:
 
 ```text
 dist-bin/linux-x64/search-bibtex
@@ -45,43 +47,38 @@ dist-bin/win-x64/search-bibtex.exe
 dist-bin/win-arm64/search-bibtex.exe
 ```
 
-## Artifact Checks
+## Smoke-Testing Binaries
 
-At minimum, run the current-platform binary:
+Verify at least the binary matching your current platform:
 
 ```bash
 ./dist-bin/linux-x64/search-bibtex --help
 ./dist-bin/linux-x64/search-bibtex config-defaults
 ```
 
-Replace the directory with the actual platform. On Windows:
+Adjust the directory name for your OS/architecture. On Windows:
 
 ```powershell
 dist-bin\win-x64\search-bibtex.exe --help
 ```
 
-macOS targets cross-built on Linux are unsigned. Sign them on macOS before distribution:
+macOS binaries cross-built on Linux are unsigned. Sign them on macOS before publishing:
 
 ```bash
 codesign --sign - dist-bin/macos-x64/search-bibtex
 codesign --sign - dist-bin/macos-arm64/search-bibtex
 ```
 
-## Documentation
+## Documentation Checklist
 
-Before release, update:
+Before releasing, make sure these files reflect the latest behavior:
 
-```text
-README.md
-CHANGELOG.md
-CHANGELOG.zh-CN.md
-docs/CONFIGURATION.md
-docs/CONFIGURATION.zh-CN.md
-docs/ARCHITECTURE.md
-docs/ARCHITECTURE.zh-CN.md
-docs/TESTING.md
-docs/TESTING.zh-CN.md
-SKILL.md
-```
+- `README.md`
+- `zotero-plugin/README.md`
+- `CHANGELOG.md` / `CHANGELOG.zh-CN.md`
+- `docs/CONFIGURATION.md` / `docs/CONFIGURATION.zh-CN.md`
+- `docs/ARCHITECTURE.md` / `docs/ARCHITECTURE.zh-CN.md`
+- `docs/TESTING.md` / `docs/TESTING.zh-CN.md`
+- `SKILL.md`
 
-When the version changes, update `package.json` and the changelog.
+When bumping the CLI version, update `package.json`, `src/cli.ts`, and both changelogs.
