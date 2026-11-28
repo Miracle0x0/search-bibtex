@@ -1,6 +1,6 @@
 # 发布流程
 
-GitHub Actions 发布工作流会在推送版本标签（`v*`，例如 `v0.1.0`）或手动触发 `workflow_dispatch` 时运行。它会校验标签与 `package.json`、`zotero-plugin/package.json` 的版本号一致，打包 `dist-bin/<platform-arch>/` 下的 CLI 二进制并构建 Zotero 插件安装包 `search-bibtex.xpi`，生成 `SHA256SUMS.txt` 后统一发布到对应版本的 GitHub Release。
+推送到 `main` 时，如果根目录 `package.json` 的 `version` 发生变化，GitHub Actions 会校验 CLI 和 Zotero 插件的版本并构建发布产物。构建成功后，工作流会在本次推送的提交上创建附注标签 `v<version>`，将各平台的 CLI 压缩包、`search-bibtex.xpi` 和 `SHA256SUMS.txt` 发布到对应的 GitHub Release。工作流首次启用时也会发布当前尚未打标签的版本。
 
 ## 发布前校验
 
@@ -81,4 +81,4 @@ codesign --sign - dist-bin/macos-arm64/search-bibtex
 - `docs/TESTING.md` / `docs/TESTING.zh-CN.md`
 - `SKILL.md`
 
-版本号变更时，请同步更新 `package.json`、`zotero-plugin/package.json`、`src/cli.ts` 以及 `CHANGELOG.md` 和 `CHANGELOG.zh-CN.md`，并创建附注标签（`git tag -a vX.Y.Z -m "Release vX.Y.Z"`），推送标签后即可触发发布构建。
+发版时，同步更新 `package.json`、`zotero-plugin/package.json`、`src/cli.ts` 和两份更新日志，将变更合入 `main` 即可。也可以直接推送 `v*` 标签触发发布，或在 Actions 中手动运行 `release`，指定已有标签重新构建和发布。

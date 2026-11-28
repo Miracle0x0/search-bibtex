@@ -1,0 +1,61 @@
+name: release on version change
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - package.json
+      - .github/workflows/release-on-version.yml
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Detect release version
+        id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          version=$(jq -er '.version | strings' package.json)
+          tag="v$version"
+          git check-ref-format "refs/tags/$tag"
+
+          # On first installation, consider the current version for release too.
+          previous_workflow=""
+          if [[ "$BEFORE" != 0000000000000000000000000000000000000000 ]]; then
+            previous_workflow=$(git ls-tree --name-only "$BEFORE" -- .github/workflows/release-on-version.yml)
+          fi
+          if [[ -n "$previous_workflow" ]]; then
+            previous_version=$(git show "$BEFORE:package.json" | jq -er '.version | strings')
+            if [[ "$version" == "$previous_version" ]]; then
+              echo "Version is still $version. Skipping release."
+              exit 0
+            fi
+          elif git show-ref --verify --quiet "refs/tags/$tag"; then
+            tagged_commit=$(git rev-parse "refs/tags/$tag^{commit}")
+            if [[ "$tagged_commit" != "$GITHUB_SHA" ]]; then
+              echo "$tag already exists at $tagged_commit. Skipping initial release."
+              exit 0
+            fi
+          fi
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: detect
+    if: needs.detect.outputs.tag != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.detect.outputs.tag }}
