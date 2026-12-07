@@ -32,11 +32,22 @@ const combiningAccent: Record<string, string> = {
   c: "\u0327", k: "\u0328", r: "\u030a", b: "\u0331", d: "\u0323"
 };
 
+const texSymbols: Record<string, string> = {
+  textquoteright: "’", textquoteleft: "‘", textquotedblright: "”", textquotedblleft: "“",
+  textquotesingle: "'", textquotedbl: '"', textendash: "–", textemdash: "—",
+  textasciitilde: "~", textasciicircum: "^", textbackslash: "\\",
+  ae: "æ", AE: "Æ", oe: "œ", OE: "Œ", aa: "å", AA: "Å", o: "ø", O: "Ø", ss: "ß",
+  l: "ł", L: "Ł", LaTeX: "LaTeX", TeX: "TeX"
+};
+
 export function bibtexDisplayText(value: string): string {
   return value
     .replace(/\\(["'\x60^~=.]|[uvHckrbd]\b)\s*(?:\{(\\[ij]|[a-zA-Z])\}|([a-zA-Z]))/g,
       (_match, accent: string, braced: string | undefined, bare: string) =>
         (braced ?? bare).replace("\\", "") + combiningAccent[accent])
+    .replace(/\\(?:text(?:tt|rm|bf|it|sf|sc)|emph)(?=\{)/g, "")
+    .replace(/\\([A-Za-z]+)(?:\{\})?/g, (command, name: string) =>
+      Object.hasOwn(texSymbols, name) ? texSymbols[name] : command)
     .replace(/\\([&_%#$])/g, "$1")
     .replace(/[{}]/g, "")
     .normalize("NFC");

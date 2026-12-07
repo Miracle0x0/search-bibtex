@@ -1,5 +1,5 @@
 import { normalizeDoi } from "../../src/bibtex.js";
-import { extractArxivId, normalizeWhitespace, stripArxivVersion } from "../../src/queries.js";
+import { extractArxivId, normalizeWhitespace, stripArxivVersion, usenixPresentationUrl } from "../../src/queries.js";
 import type { SearchResult } from "../../src/types.js";
 
 import { defaultUpdateSettings, type UpdateMode, type UpdateSettings } from "./settings.js";
@@ -432,6 +432,11 @@ export function normalizeCandidatePatch(
       const cleaned = raw.trim();
       if (cleaned) fields[field] = cleaned;
     }
+  }
+
+  if (result.source === "usenix") {
+    const publisherPage = usenixPresentationUrl(result.url);
+    if (publisherPage) fields.url = publisherPage;
   }
 
   const extraText = parsed.extra ?? parsed.fields.extra ?? "";

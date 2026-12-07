@@ -141,6 +141,13 @@ function makeResult(overrides: Partial<SearchResult> = {}): SearchResult {
 describe("Zotero item update planner", () => {
   const host = createMockSchema();
 
+  it("uses the verified USENIX landing page when the BibTeX contains an internal URL", () => {
+    const url = "https://www.usenix.org/conference/osdi12/technical-sessions/presentation/corbett";
+    const parsed = { itemType: "conferencePaper", fields: { url: "http://web/conference/osdi12/technical-sessions/presentation/corbett" }, creators: [] };
+    expect(normalizeCandidatePatch(parsed, makeResult({ source: "usenix", url })).fields.url).toBe(url);
+    expect(normalizeCandidatePatch(parsed, makeResult({ source: "dblp", url })).fields.url).toBe(parsed.fields.url);
+  });
+
   it("keeps formal publication types from arXiv/DOI and only classifies preprint-like records as preprint", () => {
     const confParsed: ParsedTranslatorItem = {
       itemType: "conferencePaper",

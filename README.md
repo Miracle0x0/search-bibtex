@@ -126,7 +126,7 @@ source = 0.05
 | `metadata <pdf>` | 提取 PDF 前几页的元数据并展示即将用于检索的查询词。 |
 | `search <pdf>` | 检索并排序候选条目；终端中有多条结果时打开选择器，其余情况输出 JSON。 |
 | `select <pdf>` | 检索后进入交互选择，或配合 `--select-index` 直接输出单条结果。 |
-| `search-title [titles...]` | 按标题或 USENIX 论文页 URL 检索，支持标准输入。可用 `--venue` 和 `--year` 指定会议议程。 |
+| `search-title [titles...]` | 按标题、USENIX 论文页或受支持的官方 PDF 链接检索。可用会议名和年份或官网议程 URL 限定范围。 |
 | `update <bibtex>` | 按标题模糊匹配并刷新现有 `.bib` 条目，同时保留原 citation key。 |
 
 交互选择器常用键位：
@@ -306,7 +306,7 @@ For all options and custom HTTP JSON source definitions, see [Configuration](doc
 | `metadata <pdf>` | Extract metadata and generated search queries from the opening pages of a PDF. |
 | `search <pdf>` | Search and rank candidates; opens the interactive selector in a TTY when multiple results are found, or outputs JSON otherwise. |
 | `select <pdf>` | Search and choose interactively, or print a single result with `--select-index`. |
-| `search-title [titles...]` | Search titles or USENIX presentation URLs from arguments or stdin. Use `--venue` and `--year` to search a specific conference schedule. |
+| `search-title [titles...]` | Search titles, USENIX paper pages or supported official PDF links from arguments or stdin. Scope a lookup by venue and year or by official program URL. |
 | `update <bibtex>` | Refresh entries in an existing `.bib` file while keeping original citation keys. |
 
 Interactive selector keys:

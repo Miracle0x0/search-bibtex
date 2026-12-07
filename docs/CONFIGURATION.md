@@ -63,7 +63,7 @@ doi
 semantic-scholar
 ```
 
-USENIX reads the BibTeX published on the presentation page. Title-only searches use DBLP to locate the page. A venue and year select the conference schedule for OSDI, NSDI, FAST, USENIX Security or USENIX ATC.
+USENIX reads the BibTeX on the publisher’s paper page. Title searches use DBLP, including archived proceedings links. For historical title-based aliases the publisher’s title and edition must match. A supported PDF URL must also be listed by the publisher. For scoped searches, supply the venue and year (OSDI, NSDI, FAST, USENIX Security, USENIX ATC, SOUPS, HotStorage or HotCloud), or pass the official technical sessions or workshop program URL as `--venue`. Coverage depends on the conference edition having a public paper record.
 
 `semantic-scholar` is omitted from the default `source_priority` because unauthenticated requests hit shared-pool HTTP 429 limits; add it once you configure `semantic_scholar_api_key`.
 

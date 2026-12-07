@@ -1,0 +1,28 @@
+%PDF-1.5
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Length 231 >>
+stream
+BT /F1 10 Tf 36 740 Td 14 TL (This paper is included in the Proceedings of OSDI.) Tj T* (Rethinking Process Snapshots for Near-Warm Serverless Cold Starts) Tj T* (https://www.usenix.org/conference/osdi26/presentation/holmes) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /XRef /Size 7 /Root 1 0 R /W [1 4 2] /Filter /ASCIIHexDecode /Length 99 >>
+stream
+0000000000ffff01000000090000010000003a00000100000073000001000000f100000100000137000001000002500000>
+endstream
+endobj
+startxref
+592
+%%EOF

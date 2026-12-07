@@ -573,6 +573,10 @@ function createHostBridge() {
   return {
     schema,
     fetch: hostFetch,
+    async readPdfFirstPage(attachmentID) {
+      const { text } = await Zotero.PDFWorker.getFullText(attachmentID, 1, true);
+      return text;
+    },
     getUpdateModule,
     parseBibtex,
     readItemSnapshot,

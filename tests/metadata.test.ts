@@ -80,6 +80,23 @@ describe("metadata extraction", () => {
     expect(metadata.authors).toEqual(["Andreas Gal", "Brendan Eich"]);
   });
 
+  it("uses a printed title ahead of layout-file metadata and separates a compact archived byline", () => {
+    const snapshot = snapshotFromLines("dean.pdf", [
+      "MapReduce: Simplified Data Processing on Large Clusters", "JeffreyDeanandSanjayGhemawat",
+      "jeff@example.org,sanjay@example.org", "Abstract"
+    ]);
+    snapshot.info.title = "rfeet.qrk";
+    expect(buildMetadataCandidate(snapshot).title).toBe("MapReduce: Simplified Data Processing on Large Clusters");
+  });
+
+  it("preserves significant punctuation and skips USENIX running headers before a title", () => {
+    const snapshot = snapshotFromLines("osdi12-final-16.pdf", [
+      "USENIX Association 10th USENIX Symposium on Operating Systems Design and Implementation (OSDI ’12) 251",
+      "A C++ Interface to Google’s Distributed Database", "Parham Yassini", "∗1", ", Khaled Diab", "∗2", "Abstract"
+    ]);
+    expect(buildMetadataCandidate(snapshot).title).toBe("A C++ Interface to Google’s Distributed Database");
+  });
+
   it("generates identifier queries before fuzzy title queries", () => {
     const metadata = buildMetadataCandidate(snapshotFromLines("3676642.3736114.pdf", [
       "Latest updates: https://dl.acm.org/doi/10.1145/3676642.3736114 .",

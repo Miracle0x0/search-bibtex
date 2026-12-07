@@ -446,7 +446,8 @@ async function load() {
 
   const { results, sourceErrors } = await searchItem(item, controller.signal, {
     settings,
-    fetcher: hostBridge.fetch
+    fetcher: hostBridge.fetch,
+    readPdfFirstPage: hostBridge.readPdfFirstPage
   });
   if (sourceErrors.length) {
     showError(sourceErrors.map(error => `${error.source}: ${error.message}`).join("\n"));

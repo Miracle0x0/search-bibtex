@@ -29,7 +29,7 @@ Use this skill for the `search-bibtex` binary. The binary is independent of Pape
 
    Parallel source search is enabled by default. Use `--no-parallel` only when serial lookup is explicitly wanted. If the user has a config file, pass `--config <path>` and let CLI flags override it.
 
-4. For title strings instead of PDFs, use `search-bibtex search-title`. Multiple titles in one input are split by `;` by default, and stdin is accepted when no title argument is provided.
+4. For title strings, USENIX paper pages and supported official PDF URLs, use `search-bibtex search-title`. Multiple titles in one input are split by `;` by default, and stdin is accepted when no title argument is provided.
 
 5. Let the user choose a BibTeX entry:
 

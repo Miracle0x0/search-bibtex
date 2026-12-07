@@ -203,7 +203,7 @@ export class SearchSession {
   private readonly hostStates = new Map<string, HostQueueState>();
   private readonly blockedHosts = new Map<string, { until: number; error: HttpRequestError }>();
   readonly usenixSchedules = new SearchCache<Array<{ title: string; url: string }>>();
-  readonly usenixPapers = new SearchCache<BibtexRecord & { bibtex: string }>();
+  readonly usenixPapers = new SearchCache<BibtexRecord & { bibtex: string; files: string[] }>();
   readonly dblpSearches = new SearchCache<BibliographicCandidate[]>();
   private readonly bibtexCache = new SearchCache<string>();
 

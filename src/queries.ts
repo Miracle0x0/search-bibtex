@@ -1,3 +1,5 @@
+import { usenixDownload, usenixPaperUrl } from "./usenix-url.js";
+export { usenixPaperUrl, usenixPresentationUrl } from "./usenix-url.js";
 import type { PdfMetadataCandidate, SearchQueryCandidate } from "./types.js";
 
 const DOI_PATTERN = /\b10\.\d{4,9}\/[-._;()/:A-Z0-9]+/i;
@@ -24,9 +26,20 @@ export function extractArxivId(value: string): string | undefined {
   return `${match[1]}${match[2] ?? ""}`;
 }
 
-export function usenixPresentationUrl(value?: string): string | undefined {
-  const match = value?.trim().match(/^https?:\/\/(?:www\.)?usenix\.org(\/conference\/[a-z0-9-]+\/(?:[a-z0-9-]+\/)*presentation\/[a-z0-9_-]+)\/?(?:[?#].*)?$/i);
-  return match && match[1] ? `https://www.usenix.org${match[1]}` : undefined;
+export function usenixPdfFrontMatter(text: string): { url?: string; venue?: string } {
+  const beforeBody = text.trimStart().split(/^\s*(?:abstract|(?:1[.\s]+)?introduction|references)\s*$/im, 1)[0];
+  const cover = beforeBody.match(/^This paper is included in the Proceedings of (.+?)(?:\.\s|\n(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec))/ims);
+  const frontMatter = cover ? beforeBody : beforeBody.split(/\r?\n\r?\n/, 1)[0];
+  // Zotero's PDF reader can join every line on a publisher cover into one paragraph.
+  const parts = frontMatter.split(cover ? /\s+/ : /\r?\n/);
+  const urls = new Set(parts.map(usenixPaperUrl).filter((url): url is string => !!url));
+  // A cover can print both the public landing page and the PDF it links to.
+  for (const url of urls) {
+    const pdf = usenixDownload(url);
+    if (pdf && urls.has(pdf.presentation)) urls.delete(url);
+  }
+  const [onlyUrl] = urls;
+  return { url: urls.size === 1 ? onlyUrl : undefined, venue: cover ? normalizeWhitespace(cover[1]) : undefined };
 }
 
 export function generateSearchQueries(candidate: PdfMetadataCandidate): SearchQueryCandidate[] {
@@ -57,7 +70,7 @@ export function generateSearchQueries(candidate: PdfMetadataCandidate): SearchQu
     }
   }
 
-  const url = usenixPresentationUrl(candidate.url);
+  const url = usenixPaperUrl(candidate.url);
   if (url) {
     queries.push({ kind: "url", value: url, confidence: 1 });
   }
@@ -70,7 +83,7 @@ export function generateSearchQueries(candidate: PdfMetadataCandidate): SearchQu
 
 export function buildTitleMetadataCandidate(title: string, filePath = "stdin:title"): PdfMetadataCandidate {
   const normalizedTitle = normalizeWhitespace(title);
-  const url = usenixPresentationUrl(normalizedTitle);
+  const url = usenixPaperUrl(normalizedTitle);
   return {
     filePath,
     pageCount: 0,

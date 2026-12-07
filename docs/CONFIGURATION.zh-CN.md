@@ -63,7 +63,7 @@ doi
 semantic-scholar
 ```
 
-USENIX 直接读取论文页的官方 BibTeX。仅有标题时，使用 DBLP 定位论文页；指定 OSDI、NSDI、FAST、USENIX Security 或 USENIX ATC 及年份时，从对应的会议议程检索。
+USENIX 读取出版方论文页上的 BibTeX。按标题检索时，通过 DBLP 定位论文页或旧版论文集链接。检索旧站迁移页时会核对官方标题和年份，通过受支持的 PDF 链接检索时还会核对出版方列出的文件。可指定会议名和年份（OSDI、NSDI、FAST、USENIX Security、USENIX ATC、SOUPS、HotStorage 或 HotCloud），也可直接将官网技术议程或研讨会议程 URL 传给 `--venue`。覆盖范围取决于该届会议是否有公开的论文记录。
 
 由于匿名请求 Semantic Scholar 会迅速触发共享池 HTTP 429，默认 `source_priority` 已移除了 `semantic-scholar`；配置 `semantic_scholar_api_key` 后可将其加回。
 

@@ -4,6 +4,7 @@ import { bibtexDisplayText, parseBibtexLikeText } from "./bibtex-syntax.js";
 import type { FetchLike, FetchRequestOptions } from "./http.js";
 import { fetchText, HttpRequestError, toSourceError } from "./http.js";
 import { normalizeWhitespace, stripArxivVersion, usenixPresentationUrl } from "./queries.js";
+import { usenixDownload, usenixPdfKey } from "./usenix-url.js";
 import type { SearchResult, SearchSourceError } from "./types.js";
 
 export interface BibtexRecord {
@@ -135,13 +136,15 @@ export async function fetchDblpBibtex(
 export async function fetchUsenixPaper(
   page: string | undefined,
   fetcher: FetchLike,
-  options: FetchRequestOptions = {}
+  options: FetchRequestOptions & { linkedPdf?: string } = {}
 ): Promise<BibtexRecord & { bibtex: string }> {
-  const url = usenixPresentationUrl(page);
-  if (!url) throw new Error("USENIX record requires a presentation URL.");
+  const download = usenixDownload(page);
+  const url = download?.presentation ?? usenixPresentationUrl(page);
+  if (!url) throw new Error("USENIX record requires an official paper URL.");
   const readPaper = async (signal?: AbortSignal) => {
     const html = await fetchText(fetcher, url, "text/html", { ...options, signal });
-    const entries = parse(html).querySelectorAll(".bibtex-text-entry");
+    const document = parse(html);
+    const entries = document.querySelectorAll(".bibtex-text-entry");
     if (entries.length !== 1) {
       throw new HttpRequestError(`Expected one official BibTeX entry at ${url}, found ${entries.length}.`, url, 200, { kind: "invalid-response" });
     }
@@ -157,16 +160,28 @@ export async function fetchUsenixPaper(
       throw new HttpRequestError(`Invalid paper BibTeX at ${url}.`, url, 200, { kind: "invalid-response" });
     }
     const year = field("year");
+    const files = document.querySelectorAll('meta[name="citation_pdf_url"], .field-name-field-final-paper-pdf a[href], .field-name-field-presentation-pdf a[href]')
+      .flatMap(element => {
+        const file = element.getAttribute("content") ?? element.getAttribute("href");
+        const key = file && URL.canParse(file, url) && usenixPdfKey(new URL(file, url).href);
+        return key ? [key] : [];
+      });
     return {
+      files,
       source: "usenix", sourceId: parsed.citationKey, url, title,
       authors: field("author")?.split(/\s+and\s+/i) ?? [],
       year: year && /^\d{4}$/.test(year) ? Number(year) : undefined,
       venue: field("booktitle"), doi: field("doi"), bibtex
     };
   };
-  return options.session
-    ? options.session.usenixPapers.get(url, options.signal, readPaper)
-    : readPaper(options.signal);
+  const { files, ...paper } = options.session
+    ? await options.session.usenixPapers.get(url, options.signal, readPaper)
+    : await readPaper(options.signal);
+  const requested = download?.url ?? options.linkedPdf;
+  if (requested && !files.includes(usenixPdfKey(requested) ?? "")) {
+    throw new HttpRequestError(`USENIX page ${url} does not list the requested paper PDF ${requested}.`, url, 200, { kind: "invalid-response" });
+  }
+  return paper;
 }
 
 export function validateFetchedBibtex(raw: string, url: string, status?: number): string {

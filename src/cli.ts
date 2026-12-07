@@ -261,7 +261,7 @@ export function createProgram(): Command {
     program
       .command("search-title")
       .description("Search bibliographic sources from title strings instead of PDFs. Multiple titles in one input are split by ';' by default, and stdin is accepted when no title is passed.")
-      .argument("[titles...]", "Paper title(s) or USENIX presentation URL(s), or '-' to read from stdin.")
+      .argument("[titles...]", "Paper title(s), USENIX paper or PDF URL(s), or '-' to read from stdin.")
       .option("-c, --config <path>", "Path to a config.toml file.")
       .option("-l, --limit <count>", "Maximum ranked BibTeX candidates to return.", parsePositiveInteger)
       .option(
@@ -275,7 +275,7 @@ export function createProgram(): Command {
       .option("--parallel", "Search sources in parallel.")
       .option("--no-parallel", "Search sources serially.")
       .option("-t, --timeout <seconds>", "Maximum search stage duration in seconds.", parsePositiveInteger)
-      .option("--venue <name>", "Conference name for USENIX schedule lookup with --year.")
+      .option("--venue <name>", "USENIX conference name with --year, or an official conference program URL.")
       .option("--year <year>", "Four-digit conference year for title search.", value => {
         if (!/^\d{4}$/.test(value)) throw new Error("Conference year must have four digits.");
         return Number(value);

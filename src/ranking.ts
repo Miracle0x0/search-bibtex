@@ -1,6 +1,6 @@
 import { normalizeDoi } from "./bibtex.js";
 import { bibtexDisplayText } from "./bibtex-syntax.js";
-import { stripArxivVersion, usenixPresentationUrl } from "./queries.js";
+import { stripArxivVersion, usenixPaperUrl, usenixPresentationUrl } from "./queries.js";
 import type {
   PaperSource,
   PdfMetadataCandidate,
@@ -19,6 +19,7 @@ export interface BibliographicCandidate {
   arxivId?: string;
   venue?: string;
   url?: string;
+  lookupUrl?: string;
 }
 
 export interface RankedBibliographicCandidate extends BibliographicCandidate {
@@ -135,8 +136,13 @@ export function yearSimilarity(left: number | undefined, right: number | undefin
   return Math.abs(left - right) === 1 ? 0.5 : 0;
 }
 
+function matchesPaperUrl(metadata: PdfMetadataCandidate, candidate: BibliographicCandidate): boolean {
+  const input = usenixPaperUrl(metadata.url);
+  return !!input && (input === candidate.url || input === candidate.lookupUrl);
+}
+
 export function identifierSimilarity(metadata: PdfMetadataCandidate, candidate: BibliographicCandidate): number {
-  if (candidate.url && usenixPresentationUrl(metadata.url) === candidate.url) return 1;
+  if (matchesPaperUrl(metadata, candidate)) return 1;
   if (metadata.doi && candidate.doi && normalizeDoi(metadata.doi) === normalizeDoi(candidate.doi)) {
     return 1;
   }
@@ -163,7 +169,7 @@ function weightedScore(scoreBreakdown: ScoreBreakdown, preferences: SearchPrefer
 }
 
 function bestMatchedQuery(metadata: PdfMetadataCandidate, candidate: BibliographicCandidate): SearchQueryKind {
-  if (candidate.url && usenixPresentationUrl(metadata.url) === candidate.url) return "url";
+  if (matchesPaperUrl(metadata, candidate)) return "url";
   if (metadata.doi && candidate.doi && normalizeDoi(metadata.doi) === normalizeDoi(candidate.doi)) {
     return "doi";
   }

@@ -1,3 +1,4 @@
+import usenixCoverPdf from "./fixtures/usenix-cover.pdf.txt";
 import { afterEach, beforeEach, describe, expect, it } from "zotero-plugin-scaffold/test";
 
 function center(element) {
@@ -206,6 +207,35 @@ describe("Search BibTeX in Zotero", () => {
     Zotero.Prefs.clear(pref, true);
     if (dialog && !dialog.closed) await closeWindow(dialog);
     await item.eraseTx();
+  });
+
+  it("uses the local PDF cover when the parent has no USENIX URL", async () => {
+    const file = Zotero.getTempDirectory();
+    file.append(`usenix-cover-${Date.now()}.pdf`);
+    await Zotero.File.putContentsAsync(file, usenixCoverPdf);
+    try {
+      const pdf = await Zotero.Attachments.importFromFile({ file, parentItemID: item.id });
+      pdf.setField("url", "https://www.usenix.org/system/files/osdi26-holmes.pdf");
+      await pdf.saveTx();
+      expect(item.getField("url")).toBe("");
+      await main.ZoteroPane.selectItem(item.id);
+      Zotero.Prefs.set(pref, JSON.stringify({ sourcePriority: ["usenix"] }), true);
+      await openSearchMenu();
+      const doc = dialog.document;
+      expect(doc.getElementById("issues").textContent).toBe("");
+      expect(candidateOptions(doc).length).toBe(1);
+      expect(doc.getElementById("bibtex").value).toContain("@inproceedings{318595");
+      await waitForUpdateReady(doc);
+      await clickAndWaitUpdateStatus(doc, doc.getElementById("apply-update"), "search-bibtex-update-ready");
+      const updated = await Zotero.Items.getAsync(item.id);
+      expect(updated.getField("pages")).toBe("2007–2025");
+      expect(updated.getField("ISBN")).toBe("978-1-939133-55-7");
+      expect(updated.getField("url")).toBe(usenixUrl);
+      expect(updated.getAttachments()).toContain(pdf.id);
+      expect(capturedRequests.map(request => request.url)).toEqual([usenixUrl]);
+    } finally {
+      file.remove(false);
+    }
   });
 
   it("updates a Zotero item from the official USENIX BibTeX at its URL", async () => {

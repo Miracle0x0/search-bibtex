@@ -5,7 +5,7 @@ import { createSearchSession, type FetchLike, type SearchSession } from "./http.
 import type { CustomSourceConfig } from "./config.js";
 import { bibtexDisplayText, findFirstEntryEnd, findTopLevelComma, parseBibtexFieldPairs } from "./bibtex-syntax.js";
 import { formatBibtexText } from "./bibtex.js";
-import { extractArxivId, extractDoi, normalizeWhitespace, usenixPresentationUrl } from "./metadata.js";
+import { extractArxivId, extractDoi, normalizeWhitespace, usenixPaperUrl } from "./metadata.js";
 import { searchBibtex, type SearchPreferenceInput, type SearchProgressEvent } from "./search.js";
 import type {
   PdfMetadataCandidate,
@@ -360,7 +360,7 @@ function buildBibtexMetadataCandidate(
     filePath,
     pageCount: 0,
     title: entry.title && bibtexDisplayText(entry.title),
-    url: usenixPresentationUrl(extractFieldValue(entry.fields.url)),
+    url: usenixPaperUrl(extractFieldValue(entry.fields.url)),
     venue: extractFieldValue(entry.fields.booktitle),
     authors: entry.authors,
     year: entry.year,

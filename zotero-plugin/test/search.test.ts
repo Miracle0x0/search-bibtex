@@ -11,6 +11,7 @@ import {
 function item(fields: Record<string, string>) {
   return {
     key: "PAPER123",
+    getBestAttachment: async () => false as const,
     getField: (field: string) => fields[field] ?? "",
     getCreatorsJSON: () => [
       { creatorType: "author", firstName: "Ada", lastName: "Lovelace" },
@@ -38,6 +39,84 @@ describe("Zotero library search", () => {
       expect(itemMetadata(item({ extra, url: "https://arxiv.org/abs/2401.12345" })).arxivId)
         .toBe("2401.12345");
     }
+  });
+
+  it("uses the attachment's presentation URL without reading the PDF file", async () => {
+    const url = "https://www.usenix.org/conference/osdi26/presentation/holmes";
+    const parent = { ...item({}), getBestAttachment: async () => ({
+      id: 42, isPDFAttachment: () => true, getField: () => url
+    }) };
+    const readPdfFirstPage = vi.fn<() => Promise<string>>();
+    const fetcher = vi.fn<typeof fetch>(async () => new Response('<div class="bibtex-text-entry">@inproceedings{318595,title={A paper}}</div>'));
+    const response = await searchItem(parent, new AbortController().signal, {
+      settings: { ...defaultSettings, sourcePriority: ["usenix"] }, fetcher, readPdfFirstPage
+    });
+    expect(response.sourceErrors).toEqual([]);
+    expect(response.results[0]).toMatchObject({ source: "usenix", url, sourceId: "318595" });
+    expect(String(fetcher.mock.calls[0][0])).toBe(url);
+    expect(readPdfFirstPage).not.toHaveBeenCalled();
+  });
+
+  it("uses the parent’s verified PDF URL even when the preferred attachment identifies another paper", async () => {
+    const file = "https://www.usenix.org/system/files/osdi26-holmes.pdf";
+    const landing = "https://www.usenix.org/conference/osdi26/presentation/holmes";
+    const parent = { ...item({ title: "A paper", url: file }), getBestAttachment: vi.fn(async () => ({
+      id: 42, isPDFAttachment: () => true, getField: () => "https://www.usenix.org/conference/osdi26/presentation/other"
+    })) };
+    const fetcher = vi.fn<typeof fetch>(async input => {
+      expect(String(input)).toBe(landing);
+      return new Response(`<meta name="citation_pdf_url" content="${file}"><div class="bibtex-text-entry">@inproceedings{318595,title={A paper}}</div>`);
+    });
+    const response = await searchItem(parent, new AbortController().signal, {
+      settings: { ...defaultSettings, sourcePriority: ["usenix"] }, fetcher, readPdfFirstPage: vi.fn()
+    });
+    expect(response.sourceErrors).toEqual([]);
+    expect(response.results).toMatchObject([{ url: landing, matchedQuery: "url" }]);
+    expect(parent.getBestAttachment).not.toHaveBeenCalled();
+  });
+
+  it("leaves attachments alone when USENIX is disabled or the parent already identifies its paper", async () => {
+    const getBestAttachment = vi.fn(async () => false as const);
+    const url = "https://www.usenix.org/conference/osdi26/presentation/holmes";
+    const readPdfFirstPage = vi.fn<() => Promise<string>>();
+    for (const hasUrl of [true, false]) {
+      await searchItem({ ...item({ title: "A paper", url: hasUrl ? url : "" }), getBestAttachment }, new AbortController().signal, {
+        settings: { ...defaultSettings, sourcePriority: [hasUrl ? "usenix" : "crossref"] },
+        fetcher: async () => hasUrl ? new Response('<div class="bibtex-text-entry">@misc{k,title={A paper}}</div>') : Response.json({ message: { items: [] } }),
+        readPdfFirstPage
+      });
+    }
+    expect(getBestAttachment).not.toHaveBeenCalled();
+    expect(readPdfFirstPage).not.toHaveBeenCalled();
+  });
+
+  it.each(["dean", "dean.pdf", "PDF", "", "A carefully curated title"])("uses the printed title for filename metadata %j only", async title => {
+    const printed = "MapReduce: Simplified Data Processing on Large Clusters";
+    const parent = { ...item({ title }), getBestAttachment: async () => ({
+      id: 42, attachmentFilename: "dean.pdf", isPDFAttachment: () => true, getField: () => ""
+    }) };
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ result: { hits: {} } }));
+    const response = await searchItem(parent, new AbortController().signal, {
+      settings: { ...defaultSettings, sourcePriority: ["usenix"] }, fetcher,
+      readPdfFirstPage: async () => [printed, "Jeffrey Dean and Sanjay Ghemawat", "jeff@example.org", "Abstract"].join("\n")
+    });
+    expect(response.sourceErrors).toEqual([]);
+    expect(new URL(String(fetcher.mock.calls[0][0])).searchParams.get("q")).toBe(title.startsWith("A carefully") ? title : printed);
+  });
+
+  it("reports attachment read failures alongside usable title search results", async () => {
+    const parent = { ...item({ title: "A paper" }), getBestAttachment: async () => ({
+      id: 42, isPDFAttachment: () => true, getField: () => ""
+    }) };
+    const response = await searchItem(parent, new AbortController().signal, {
+      settings: { ...defaultSettings, sourcePriority: ["usenix", "crossref"] },
+      fetcher: async input => new URL(String(input)).hostname === "dblp.org"
+        ? Response.json({ result: { hits: {} } })
+        : Response.json({ message: { items: [{ title: ["A paper"] }] } }),
+      readPdfFirstPage: async () => { throw new Error("PDF is encrypted"); }
+    });
+    expect(response.sourceErrors).toMatchObject([{ source: "usenix", message: expect.stringContaining("PDF is encrypted") }]);
+    expect(response.results).toMatchObject([{ source: "crossref", title: "A paper" }]);
   });
 
   it("runs the shared search and ranking and retains errors alongside usable BibTeX", async () => {

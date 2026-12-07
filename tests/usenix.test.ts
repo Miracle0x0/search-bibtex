@@ -148,6 +148,122 @@ describe("USENIX publisher search", () => {
     expect(ranked.map(record => record.doi)).toEqual([original.doi, later.doi]);
   });
 
+  it("keeps the presentation link when the cover also gives its PDF, and rejects conflicting paper links", () => {
+    const lines = ["This paper is included in the Proceedings of OSDI.", url, "https://www.usenix.org/system/files/osdi26-holmes.pdf"];
+    const snapshot = { lines, text: lines.join("\n"), info: {}, filePath: "paper.pdf", pageCount: 1 };
+    expect(buildMetadataCandidate(snapshot).url).toBe(url);
+    expect(buildMetadataCandidate({ ...snapshot, text: snapshot.text + "\n" + url + "-other" }).url).toBeUndefined();
+  });
+
+  it("locates an archive edition when a one-result DBLP search returns the journal version", async () => {
+    const legacy = "http://www.usenix.org/events/osdi04/tech/dean.html";
+    const migrated = "https://www.usenix.org/conference/osdi-04/mapreduce-simplified-data-processing-large-clusters";
+    const paperTitle = "MapReduce: Simplified Data Processing on Large Clusters";
+    const fetcher = vi.fn<typeof fetch>(async input => {
+      const u = new URL(String(input));
+      if (u.hostname === "dblp.org") return Response.json({
+        result: { hits: { hit: { info: { title: paperTitle, ee: "https://doi.org/10.1/journal" } } } }
+      });
+      if (u.hostname === "sparql.dblp.org") {
+        const q = u.searchParams.get("query")!;
+        expect(q.slice(q.indexOf("SELECT DISTINCT ?pub"), q.indexOf("LIMIT 1"))).toContain("dblp:documentPage");
+        return Response.json({ results: { bindings: [{ title: { value: paperTitle + "." }, page: { value: legacy } }] } });
+      }
+      expect(u.href).toBe(migrated);
+      return new Response(`<div class="bibtex-text-entry">@inproceedings{269490,title={{MapReduce}: Simplified Data Processing on Large Clusters},year={2004}}</div>`);
+    });
+    const result = await searchBibtex(buildTitleMetadataCandidate(paperTitle), {
+      fetcher, rateLimit: false, preferences: { sourcePriority: ["usenix"], limit: 1 }
+    });
+    expect(result.sourceErrors).toEqual([]);
+    expect(result.results).toMatchObject([{ url: migrated, sourceId: "269490" }]);
+  });
+
+  it.each([true, false])("checks a DBLP archive PDF against the migrated publisher page, linked=%s", async linked => {
+    const archive = "https://www.usenix.org/legacy/events/osdi04/tech/full_papers/one/one.pdf";
+    const listed = '<meta name="citation_pdf_url" content="http://static.usenix.org/publications/library/proceedings/osdi04/tech/full_papers/one/one.pdf">';
+    const fetcher: typeof fetch = async input => String(input).startsWith("https://dblp.org/")
+      ? Response.json({ result: { hits: { hit: { info: { title, ee: archive } } } } })
+      : new Response((linked ? listed : "") + html.replace("2026", "2004"));
+    const result = await searchBibtex(metadata, { ...options, fetcher });
+    if (linked) {
+      expect(result.sourceErrors).toEqual([]);
+      expect(result.results).toMatchObject([{ source: "usenix", title, year: 2004 }]);
+    } else {
+      expect(result.results).toEqual([]);
+      expect(result.sourceErrors[0].message).toContain("does not list the requested paper PDF");
+    }
+  });
+
+  it("rejects a migrated alias when the official edition year disagrees", async () => {
+    const result = await searchBibtex({ ...metadata, venue: "OSDI", year: 2004 }, {
+      ...options, fetcher: async () => new Response(html)
+    });
+    expect(result.results).toEqual([]);
+    expect(result.sourceErrors[0].message).toContain("BibTeX year");
+  });
+
+  it("resolves an archive PDF only through an abstract linking the same file", async () => {
+    const pdf = "https://static.usenix.org/events/osdi04/tech/full_papers/dean/dean.pdf";
+    const fetcher = vi.fn<typeof fetch>(async input => {
+      expect(String(input)).toBe("https://www.usenix.org/legacy/events/osdi04/tech/dean.html");
+      return new Response('<h2>Another study</h2><a href="full_papers/other/other.pdf">PDF</a>');
+    });
+    const result = await searchBibtex(buildTitleMetadataCandidate(pdf), { ...options, fetcher });
+    expect(result.results).toEqual([]);
+    expect(result.sourceErrors[0].message).toContain("does not link");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["https://www.usenix.org/system/files/nsdi24-yassini.pdf", "citation"],
+    ["https://www.usenix.org/system/files/nsdi24spring_prepub_yassini.pdf", "linked"],
+    ["https://www.usenix.org/system/files/nsdi24fall_prepub_yassini.pdf", "absent"]
+  ])("checks the publisher's evidence for PDF %s, including on a cache hit", async (pdf, evidence) => {
+    const session = createSearchSession({ rateLimit: false });
+    const page = "https://www.usenix.org/conference/nsdi24/presentation/yassini";
+    const fetcher = vi.fn<typeof fetch>(async input => {
+      expect(String(input)).toBe(page);
+      return new Response('<meta name="citation_pdf_url" content="/system/files/nsdi24-yassini.pdf">'
+        + '<div class="field-name-field-presentation-pdf"><a href="/system/files/nsdi24spring_prepub_yassini.pdf">Prepublication</a></div>' + html);
+    });
+    await searchBibtex(buildTitleMetadataCandidate(page), { ...options, session, fetcher });
+    const result = await searchBibtex(buildTitleMetadataCandidate(pdf), { ...options, session, fetcher });
+    if (evidence === "absent") {
+      expect(result.results).toEqual([]);
+      expect(result.sourceErrors[0].message).toContain("does not list");
+    } else {
+      expect(result.sourceErrors).toEqual([]);
+      expect(result.results).toMatchObject([{ url: page, matchedQuery: "url", bibtex: raw }]);
+    }
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["OSDI", 2012, "osdi12/technical-sessions"],
+    ["SOUPS", 2024, "soups2024/technical-sessions"],
+    ["HotStorage", 2019, "hotstorage19/workshop-program"],
+    ["https://www.usenix.org/conference/example20/workshop-program", undefined, "example20/workshop-program"]
+  ])("matches titles in program %s across schedule layouts", async (venue, year, program) => {
+    const paperTitle = "Spanner: Google’s Globally-Distributed Database";
+    const event = program.split("/")[0];
+    const page = `https://www.usenix.org/conference/${event}/technical-sessions/presentation/corbett`;
+    const bib = String.raw`@inproceedings{180268,title={Spanner: {Google{\textquoteright}s} {Globally-Distributed} Database},url={http://web/old}}`;
+    const fetcher: typeof fetch = async input => {
+      if (String(input) === page) return new Response(`<div class="bibtex-text-entry">${bib}</div>`);
+      expect(String(input)).toBe(`https://www.usenix.org/conference/${program}`);
+      return new Response(`<div class="node node-paper">
+        <a href="/conference/${event}/attend">Attend</a>
+        <a href="/conference/another25/presentation/other">${paperTitle}</a>
+        <h2><a href="${page}">${paperTitle}</a></h2>
+        <a href="${page}">${paperTitle}</a>
+      </div>`);
+    };
+    const result = await searchBibtex({ ...buildTitleMetadataCandidate(paperTitle), venue, year }, { ...options, fetcher });
+    expect(result.sourceErrors).toEqual([]);
+    expect(result.results).toMatchObject([{ url: page, title: paperTitle, bibtex: bib }]);
+  });
+
   it("honors source order only among confirmed versions and preserves unrelated positions", () => {
     const paper = { title, authors: ["Ben Holmes"], year: 2026 };
     const arxiv = { ...paper, source: "arxiv", arxivId: "2601.12345" };

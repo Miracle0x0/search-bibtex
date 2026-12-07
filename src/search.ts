@@ -6,8 +6,8 @@ import { defaultSearchPreferences, defaultSearchTimeoutMs } from "./defaults.js"
 import { createCustomSearchSource } from "./custom-source.js";
 import type { FetchLike, FetchRequestOptions, RetryPolicy, SearchSession } from "./http.js";
 import { createSearchSession, fetchJson, fetchText, HttpRequestError, toSourceError } from "./http.js";
-import { extractArxivId, generateSearchQueries, normalizeWhitespace, stripArxivVersion, usenixPresentationUrl } from "./queries.js";
-import { type BibliographicCandidate, rankBibliographicCandidates } from "./ranking.js";
+import { extractArxivId, generateSearchQueries, normalizeWhitespace, stripArxivVersion, usenixPresentationUrl, usenixPaperUrl } from "./queries.js";
+import { type BibliographicCandidate, paperTitleKey, rankBibliographicCandidates } from "./ranking.js";
 import { createUsenixSource } from "./usenix.js";
 import type { SearchSource, SearchSourceRegistry, SourceSearchContext } from "./source.js";
 import type {
@@ -436,7 +436,7 @@ function assertRegisteredSources(sourcePriority: PaperSource[], sourceRegistry: 
 }
 
 const builtinSearchSources: SearchSource[] = [
-  createUsenixSource(searchDblp),
+  createUsenixSource(context => searchDblp(context, true)),
   { name: "arxiv", search: searchArxiv },
   { name: "crossref", search: searchCrossref },
   { name: "semantic-scholar", search: searchSemanticScholar },
@@ -445,35 +445,28 @@ const builtinSearchSources: SearchSource[] = [
   { name: "doi", search: async (context) => searchDoi(context.metadata) }
 ];
 
-async function searchDblp(context: SourceSearchContext): Promise<BibliographicCandidate[]> {
-  const { metadata, queries, limit, session, signal } = context;
-  if (!session) return queryDblp(context);
-  const key = JSON.stringify([metadata.title ?? queries[0]?.value, metadata.doi, limit]);
-  return session.dblpSearches.get(key, signal, sharedSignal => queryDblp({ ...context, signal: sharedSignal }));
-}
-
-async function queryDblp(context: SourceSearchContext): Promise<BibliographicCandidate[]> {
+async function searchDblp(context: SourceSearchContext, usenixOnly = false): Promise<BibliographicCandidate[]> {
   if (context.session?.getBlockedHostError("dblp.org")?.kind === "bot-challenge") {
-    return await searchDblpSparql(context);
+    return searchDblpSparql(context, usenixOnly);
   }
-
   const query = context.metadata.title ?? context.metadata.doi ?? context.queries[0].value;
   const url = new URL("https://dblp.org/search/publ/api");
   url.searchParams.set("q", query);
   url.searchParams.set("format", "json");
   url.searchParams.set("h", String(context.limit));
 
+  const readHits = async (signal?: AbortSignal) => normalizeDblpHits(
+    await fetchJson<DblpSearchResponse>(context.fetcher, url.href, { ...context, signal })
+  );
+  let hits: BibliographicCandidate[];
   try {
-    const response = await fetchJson<DblpSearchResponse>(context.fetcher, url.toString(), {
-      signal: context.signal,
-      session: context.session,
-      credentials: context.credentials
-    });
-    return normalizeDblpHits(response);
+    hits = context.session
+      ? await context.session.dblpSearches.get(url.href, context.signal, readHits)
+      : await readHits(context.signal);
   } catch (error) {
     if (error instanceof HttpRequestError && error.kind === "bot-challenge") {
       try {
-        return await searchDblpSparql(context);
+        return await searchDblpSparql(context, usenixOnly);
       } catch (sparqlError) {
         if (context.signal?.aborted) {
           throw sparqlError;
@@ -489,25 +482,19 @@ async function queryDblp(context: SourceSearchContext): Promise<BibliographicCan
     }
     throw error;
   }
+  // A bounded generic search can be filled by journal and preprint editions.
+  if (usenixOnly && hits.length >= context.limit && !hits.some(hit =>
+    usenixPaperUrl(hit.url) && paperTitleKey(hit.title) === paperTitleKey(query))) {
+    return searchDblpSparql(context, true);
+  }
+  return hits;
 }
 
-async function searchDblpSparql(context: SourceSearchContext): Promise<BibliographicCandidate[]> {
-  const requestOptions: FetchRequestOptions = {
-    signal: context.signal,
-    session: context.session,
-    credentials: context.credentials,
-    headers: {
-      Accept: "application/sparql-results+json"
-    }
-  };
-
+async function searchDblpSparql(context: SourceSearchContext, usenixOnly = false): Promise<BibliographicCandidate[]> {
   if (context.metadata.doi) {
     const doiQuery = buildDblpSparqlDoiQuery(context.metadata.doi, context.limit);
     if (doiQuery) {
-      const url = new URL("https://sparql.dblp.org/sparql");
-      url.searchParams.set("query", doiQuery);
-      const response = await fetchJson<DblpSparqlResponse>(context.fetcher, url.toString(), requestOptions);
-      const candidates = normalizeDblpSparqlBindings(response);
+      const candidates = await fetchDblpBindings(doiQuery, context);
       if (candidates.length > 0 || !context.metadata.title) {
         return candidates;
       }
@@ -519,16 +506,26 @@ async function searchDblpSparql(context: SourceSearchContext): Promise<Bibliogra
     return [];
   }
 
-  const titleQuery = buildDblpSparqlTitleQuery(title, context.limit);
-  if (!titleQuery) {
-    return [];
-  }
-
-  const url = new URL("https://sparql.dblp.org/sparql");
-  url.searchParams.set("query", titleQuery);
-  const response = await fetchJson<DblpSparqlResponse>(context.fetcher, url.toString(), requestOptions);
-  return normalizeDblpSparqlBindings(response);
+  const titleQuery = buildDblpSparqlTitleQuery(title, context.limit, usenixOnly);
+  return titleQuery ? fetchDblpBindings(titleQuery, context) : [];
 }
+
+function fetchDblpBindings(query: string, context: SourceSearchContext): Promise<BibliographicCandidate[]> {
+  const url = new URL("https://sparql.dblp.org/sparql");
+  url.searchParams.set("query", query);
+  const readHits = async (signal?: AbortSignal) => normalizeDblpSparqlBindings(
+    await fetchJson<DblpSparqlResponse>(context.fetcher, url.href, {
+      ...context, signal, headers: { Accept: "application/sparql-results+json" }
+    })
+  );
+  return context.session
+    ? context.session.dblpSearches.get(url.href, context.signal, readHits)
+    : readHits(context.signal);
+}
+
+const usenixDocumentPagePattern =
+  '?pub dblp:documentPage ?usenixPage . FILTER(REGEX(STR(?usenixPage), "^https?://((www|static)[.])?usenix[.]org/(conference/|(system|sites/default)/files/|(legacy/)?(events?/|(publications/)?library/proceedings/))", "i"))';
+const usenixDocumentPageClause = `  OPTIONAL { ${usenixDocumentPagePattern} }`;
 
 function buildDblpSparqlDoiQuery(rawDoi: string, limit: number): string | undefined {
   const normalized = normalizeDoi(rawDoi);
@@ -540,7 +537,7 @@ function buildDblpSparqlDoiQuery(rawDoi: string, limit: number): string | undefi
   const boundedLimit = Math.max(1, limit);
   return [
     "PREFIX dblp: <https://dblp.org/rdf/schema#>",
-    'SELECT ?pub ?title ?year ?venue ?doi (SAMPLE(?usenixPage) AS ?page) (GROUP_CONCAT(DISTINCT CONCAT(STR(?ord), "::", COALESCE(?sigName, ?creatorName)); SEPARATOR="||") AS ?authors) WHERE {',
+    'SELECT ?pub ?title ?year ?venue ?doi (GROUP_CONCAT(DISTINCT STR(?usenixPage); SEPARATOR="|") AS ?page) (GROUP_CONCAT(DISTINCT CONCAT(STR(?ord), "::", COALESCE(?sigName, ?creatorName)); SEPARATOR="||") AS ?authors) WHERE {',
     "  {",
     "    SELECT ?pub ?title ?doi WHERE {",
     `      VALUES ?doi { <${lowerUri}> <${upperUri}> }`,
@@ -550,7 +547,7 @@ function buildDblpSparqlDoiQuery(rawDoi: string, limit: number): string | undefi
     "  }",
     "  OPTIONAL { ?pub dblp:yearOfPublication ?year }",
     "  OPTIONAL { ?pub dblp:publishedIn ?venue }",
-    '  OPTIONAL { ?pub dblp:documentPage ?usenixPage . FILTER(REGEX(STR(?usenixPage), "^https?://(www[.])?usenix[.]org/conference/", "i")) }',
+    usenixDocumentPageClause,
     "  OPTIONAL {",
     "    ?pub dblp:hasSignature ?sig .",
     "    ?sig a dblp:AuthorSignature ;",
@@ -562,7 +559,7 @@ function buildDblpSparqlDoiQuery(rawDoi: string, limit: number): string | undefi
   ].join("\n");
 }
 
-function buildDblpSparqlTitleQuery(title: string, limit: number): string | undefined {
+function buildDblpSparqlTitleQuery(title: string, limit: number, usenixOnly: boolean): string | undefined {
   const cleaned = normalizeWhitespace(title);
   if (!cleaned) {
     return undefined;
@@ -578,17 +575,12 @@ function buildDblpSparqlTitleQuery(title: string, limit: number): string | undef
   const hasCjkOrThai = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u.test(cleaned);
   const significantLatinWords = latinWords.filter((word) => word.length >= 3);
 
-  let subquery: string[];
+  let titlePatterns: string[];
   if (hasCjkOrThai && significantLatinWords.length < 2) {
     const needle = escapeSparqlString(cleaned.toLowerCase());
-    subquery = [
-      "  {",
-      "    SELECT ?pub ?title WHERE {",
-      "      ?pub a dblp:Publication ;",
-      "           dblp:title ?title .",
-      `      FILTER(CONTAINS(LCASE(?title), "${needle}"))`,
-      `    } ORDER BY STRLEN(?title) LIMIT ${boundedLimit}`,
-      "  }"
+    titlePatterns = [
+      "?pub a dblp:Publication ; dblp:title ?title .",
+      `FILTER(CONTAINS(LCASE(?title), "${needle}"))`
     ];
   } else {
     const normalizedTokens = rawTokens
@@ -610,25 +602,33 @@ function buildDblpSparqlTitleQuery(title: string, limit: number): string | undef
     }
 
     const wordClauses = words.map((word) => `      ?text ql:contains-word "${escapeSparqlString(word)}" .`);
-    subquery = [
-      "  {",
-      "    SELECT ?pub ?title WHERE {",
-      "      ?pub dblp:title ?title .",
-      "      ?text ql:contains-entity ?title .",
-      ...wordClauses,
-      `    } ORDER BY STRLEN(?title) LIMIT ${boundedLimit}`,
-      "  }"
-    ];
+    titlePatterns = ["?pub dblp:title ?title .", "?text ql:contains-entity ?title .", ...wordClauses];
   }
-
-  return [
+  const prefixes = [
     "PREFIX dblp: <https://dblp.org/rdf/schema#>",
-    "PREFIX ql: <http://qlever.cs.uni-freiburg.de/builtin-functions/>",
-    'SELECT ?pub ?title ?year ?venue ?doi (SAMPLE(?usenixPage) AS ?page) (GROUP_CONCAT(DISTINCT CONCAT(STR(?ord), "::", COALESCE(?sigName, ?creatorName)); SEPARATOR="||") AS ?authors) WHERE {',
-    ...subquery,
+    "PREFIX ql: <http://qlever.cs.uni-freiburg.de/builtin-functions/>"
+  ];
+  if (usenixOnly) {
+    // USENIX supplies authors and publication fields. Retrieve just the publisher
+    // links here, before applying the limit, avoiding the full DBLP author join.
+    const exact = escapeSparqlString(cleaned.toLowerCase().replace(/\.$/, ""));
+    return [
+      ...prefixes,
+      "SELECT DISTINCT ?pub ?title (?usenixPage AS ?page) WHERE {",
+      ...titlePatterns,
+      usenixDocumentPagePattern,
+      `} ORDER BY DESC(LCASE(STR(?title)) IN ("${exact}", "${exact}.")) STRLEN(?title) LIMIT ${boundedLimit}`
+    ].join("\n");
+  }
+  return [
+    ...prefixes,
+    'SELECT ?pub ?title ?year ?venue ?doi (GROUP_CONCAT(DISTINCT STR(?usenixPage); SEPARATOR="|") AS ?page) (GROUP_CONCAT(DISTINCT CONCAT(STR(?ord), "::", COALESCE(?sigName, ?creatorName)); SEPARATOR="||") AS ?authors) WHERE {',
+    "  { SELECT ?pub ?title WHERE {",
+    ...titlePatterns,
+    `  } ORDER BY STRLEN(?title) LIMIT ${boundedLimit} }`,
     "  OPTIONAL { ?pub dblp:yearOfPublication ?year }",
     "  OPTIONAL { ?pub dblp:publishedIn ?venue }",
-    '  OPTIONAL { ?pub dblp:documentPage ?usenixPage . FILTER(REGEX(STR(?usenixPage), "^https?://(www[.])?usenix[.]org/conference/", "i")) }',
+    usenixDocumentPageClause,
     "  OPTIONAL { ?pub dblp:doi ?doi }",
     "  OPTIONAL {",
     "    ?pub dblp:hasSignature ?sig .",
@@ -674,6 +674,10 @@ function parseSparqlOrderedAuthors(authorsRaw: string | undefined): string[] {
     .map((item) => item.name);
 }
 
+function usenixEdition(urls: string[]): string | undefined {
+  return urls.map(usenixPresentationUrl).find(Boolean) ?? urls.map(usenixPaperUrl).find(Boolean);
+}
+
 export function normalizeDblpSparqlBindings(response: DblpSparqlResponse): BibliographicCandidate[] {
   if (!isObject(response)) {
     throw new Error("DBLP SPARQL search returned an unexpected non-object response.");
@@ -698,7 +702,7 @@ export function normalizeDblpSparqlBindings(response: DblpSparqlResponse): Bibli
       doi,
       arxivId,
       venue: normalizeDblpVenue(optionalString(binding.venue?.value)),
-      url: usenixPresentationUrl(binding.page?.value) ?? pubUri
+      url: usenixEdition(binding.page?.value?.split("|") ?? []) ?? pubUri
     }];
   }).filter(hasTitle);
 }
@@ -735,7 +739,7 @@ export function normalizeDblpHits(response: DblpSearchResponse): BibliographicCa
       doi,
       arxivId,
       venue: normalizeDblpVenue(info.venue),
-      url: toArray(info.ee).map(ee => usenixPresentationUrl(ee)).find(Boolean) ?? firstStringValue(info.url)
+      url: usenixEdition(toArray(info.ee)) ?? firstStringValue(info.url)
     }];
   }).filter(hasTitle);
 }
