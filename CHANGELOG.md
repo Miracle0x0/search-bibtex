@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- The CLI and Zotero plugin now retrieve official BibTeX from USENIX presentation pages. Searches can locate the page by URL, by title through DBLP, or by title in a conference schedule when the venue and year are known.
+- PDF searches now recognize USENIX cover pages, and `.bib` updates can use a USENIX presentation URL even when the entry lacks a title.
+
 ## 0.1.1
 
 - Added OpenAlex, Semantic Scholar, and Crossref credential settings to the CLI and Zotero plugin. Semantic Scholar is now opt-in.

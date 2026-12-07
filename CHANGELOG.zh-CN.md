@@ -1,5 +1,10 @@
 # 变更记录
 
+## 0.1.2
+
+- CLI 和 Zotero 插件现可从 USENIX 论文页读取官方 BibTeX。可直接使用论文页 URL，也可通过 DBLP 按标题定位。已知会议和年份时，可在会议议程中按标题查找。
+- PDF 检索现在能识别 USENIX 封面。更新 `.bib` 时，即使条目缺少标题，也可通过 USENIX 论文页 URL 补全引用。
+
 ## 0.1.1
 
 - CLI 和 Zotero 插件新增 OpenAlex、Semantic Scholar 和 Crossref 凭证配置。Semantic Scholar 改为按需启用。
