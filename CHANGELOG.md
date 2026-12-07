@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3
+
+- The CLI and Zotero plugin can retrieve publisher BibTeX from supported USENIX PDF links and migrated proceedings. Title searches can use an official workshop program URL or a venue and year.
+- Zotero can find a paper from the cover of an attached PDF or use its printed title when the parent item has only a filename. Applying a result saves the verified public paper URL and preserves the publisher’s original BibTeX for copying.
+
 ## 0.1.2
 
 - The CLI and Zotero plugin now retrieve official BibTeX from USENIX presentation pages. Searches can locate the page by URL, by title through DBLP, or by title in a conference schedule when the venue and year are known.
