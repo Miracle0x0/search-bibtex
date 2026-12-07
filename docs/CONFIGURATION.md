@@ -25,7 +25,7 @@ The generated template matches the built-in defaults:
 limit = 10
 timeout_seconds = 30
 parallel = true
-source_priority = ["dblp", "arxiv", "crossref", "openalex", "doi"]
+source_priority = ["usenix", "dblp", "arxiv", "crossref", "openalex", "doi"]
 # Add "semantic-scholar" above after configuring semantic_scholar_api_key below.
 
 [search.weights]
@@ -49,11 +49,12 @@ source = 0.05
 | `search.limit` | `--limit <count>` | `10` | Maximum number of ranked candidates to return. |
 | `search.timeout_seconds` | `--timeout <seconds>` | `30` | Timeout in seconds. In parallel mode, applies to each source search and each candidate BibTeX fetch operation (including queueing, backoff, and retries); in serial mode, applies to the entire search and BibTeX retrieval stage. |
 | `search.parallel` | `--parallel` / `--no-parallel` | `true` | Whether to query sources concurrently. |
-| `search.source_priority` | `--source-priority <sources>` | `["dblp", "arxiv", "crossref", "openalex", "doi"]` | Which sources to query, and in what priority order. |
+| `search.source_priority` | `--source-priority <sources>` | `["usenix", "dblp", "arxiv", "crossref", "openalex", "doi"]` | Which sources to query, and in what priority order. |
 
 Built-in sources:
 
 ```text
+usenix
 dblp
 arxiv
 crossref
@@ -61,6 +62,8 @@ openalex
 doi
 semantic-scholar
 ```
+
+USENIX reads the BibTeX published on the presentation page. Title-only searches use DBLP to locate the page. A venue and year select the conference schedule for OSDI, NSDI, FAST, USENIX Security or USENIX ATC.
 
 `semantic-scholar` is omitted from the default `source_priority` because unauthenticated requests hit shared-pool HTTP 429 limits; add it once you configure `semantic_scholar_api_key`.
 

@@ -23,7 +23,7 @@ export default {
       target: "firefox140"
     }],
     hooks: {
-      "build:copyAssets": () => copyFile("../LICENSE", `${dist}/addon/LICENSE`)
+      "build:copyAssets": () => Promise.all(["LICENSE", "THIRD-PARTY.txt"].map(name => copyFile(`../${name}`, `${dist}/addon/${name}`)))
     }
   },
   test: {

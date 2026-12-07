@@ -14,7 +14,7 @@ Language: [中文](#中文) | [English](#english)
 ### 主要功能
 
 - **多种输入方式**：支持本地论文 PDF（自动从前几页提取 DOI、arXiv 编号、标题、作者和年份）、单条或多条论文标题（命令行参数或标准输入），以及待整理的 `.bib` 文件。
-- **多源聚合与排序**：内置 DBLP（并在 `dblp.org` 返回人机验证挑战时自动回退官方 `sparql.dblp.org`）、arXiv、Crossref、OpenAlex、DOI 内容协商和 Semantic Scholar 六个来源，按来源优先级和标题、作者、年份、标识符权重综合打分。
+- **多源聚合与排序**：内置 USENIX 出版方引用、DBLP（并在 `dblp.org` 返回人机验证挑战时自动回退官方 `sparql.dblp.org`）、arXiv、Crossref、OpenAlex、DOI 内容协商和 Semantic Scholar 七个来源，按来源优先级和标题、作者、年份、标识符权重综合打分。
 - **限流防护与凭证配置**：内置按域名维度的并发与频率限制、BibTeX DOI 去重缓存、瞬时 429/503 退避重试与会话级熔断，并支持通过 `config.toml`、环境变量、命令行参数及 Zotero 设置页配置 OpenAlex、Semantic Scholar、Crossref 的 API Key 与礼貌池邮箱。
 - **自定义配置与扩展**：通过 `config.toml` 调整默认来源顺序、权重、结果数量和并行策略，也可以声明接入自定义的 HTTP JSON 书目接口。
 - **终端交互与脚本自动化**：交互式选择器支持 Vim 风格键位、实时过滤和 BibTeX 预览，确认后自动尝试复制到剪贴板；脚本场景下支持用 `--select-index` 直接输出结果。
@@ -59,7 +59,7 @@ search-bibtex metadata paper.pdf
 
 ```bash
 search-bibtex search paper.pdf \
-  --source-priority dblp,arxiv,crossref,openalex,doi \
+  --source-priority usenix,dblp,arxiv,crossref,openalex,doi \
   --limit 5 \
   --timeout 30
 ```
@@ -73,6 +73,7 @@ search-bibtex select paper.pdf --select-index 0 --format bibtex
 直接按论文标题检索。多个标题默认用英文分号 `;` 分隔，也支持从标准输入读取：
 
 ```bash
+search-bibtex search-title "Rethinking Process Snapshots for Near-Warm Serverless Cold Starts" --source-priority usenix --venue OSDI --year 2026
 search-bibtex search-title "Self-Instruct: Aligning Language Models with Self-Generated Instructions; DFlash: Block Diffusion for Flash Speculative Decoding"
 
 printf 'Self-Instruct: Aligning Language Models with Self-Generated Instructions; DFlash: Block Diffusion for Flash Speculative Decoding' \
@@ -97,7 +98,7 @@ search-bibtex update references.bib --output updated.bib
 limit = 10
 timeout_seconds = 30
 parallel = true
-source_priority = ["dblp", "arxiv", "crossref", "openalex", "doi"]
+source_priority = ["usenix", "dblp", "arxiv", "crossref", "openalex", "doi"]
 # 配置 semantic_scholar_api_key 后可加入 "semantic-scholar"
 
 [search.weights]
@@ -125,7 +126,7 @@ source = 0.05
 | `metadata <pdf>` | 提取 PDF 前几页的元数据并展示即将用于检索的查询词。 |
 | `search <pdf>` | 检索并排序候选条目；终端中有多条结果时打开选择器，其余情况输出 JSON。 |
 | `select <pdf>` | 检索后进入交互选择，或配合 `--select-index` 直接输出单条结果。 |
-| `search-title [titles...]` | 根据标题字符串或标准输入检索候选条目。 |
+| `search-title [titles...]` | 按标题或 USENIX 论文页 URL 检索，支持标准输入。可用 `--venue` 和 `--year` 指定会议议程。 |
 | `update <bibtex>` | 按标题模糊匹配并刷新现有 `.bib` 条目，同时保留原 citation key。 |
 
 交互选择器常用键位：
@@ -193,7 +194,7 @@ The project ships two clients backed by the same search engine, neither of which
 ### Features
 
 - **Flexible inputs**: works with local PDFs (extracting DOI, arXiv ID, title, authors, and year from the opening pages), title strings via CLI arguments or stdin, and existing `.bib` files.
-- **Multi-source search and ranking**: queries DBLP (automatically falling back to the official `sparql.dblp.org` endpoint on bot-challenge responses), arXiv, Crossref, OpenAlex, DOI content negotiation, and Semantic Scholar, scoring candidates by source priority alongside title, author, year, and identifier matches.
+- **Multi-source search and ranking**: queries USENIX publisher BibTeX, DBLP (automatically falling back to the official `sparql.dblp.org` endpoint on bot-challenge responses), arXiv, Crossref, OpenAlex, DOI content negotiation, and Semantic Scholar, scoring candidates by source priority alongside title, author, year, and identifier matches.
 - **Rate-limit resilience and credentials**: built-in per-host concurrency and rate limits, BibTeX DOI deduplication, transient 429/503 backoff, and session circuit breaking, with support for configuring OpenAlex, Semantic Scholar, and Crossref credentials via `config.toml`, environment variables, CLI flags, and Zotero settings.
 - **Configurable and extensible**: customize source order, ranking weights, result limits, and parallelism in `config.toml`, or plug in your own HTTP JSON bibliography endpoints.
 - **Interactive terminal UI and script-friendly output**: browse results with Vim-style keys, live filtering, and BibTeX preview (with automatic clipboard copy on confirmation), or pick a 0-based index with `--select-index` in scripts.
@@ -238,7 +239,7 @@ Search a PDF. When multiple candidates are found in an interactive terminal, the
 
 ```bash
 search-bibtex search paper.pdf \
-  --source-priority dblp,arxiv,crossref,openalex,doi \
+  --source-priority usenix,dblp,arxiv,crossref,openalex,doi \
   --limit 5 \
   --timeout 30
 ```
@@ -252,6 +253,7 @@ search-bibtex select paper.pdf --select-index 0 --format bibtex
 Search by paper title instead of a PDF. Multiple titles are split by `;` by default, and stdin is supported:
 
 ```bash
+search-bibtex search-title "Rethinking Process Snapshots for Near-Warm Serverless Cold Starts" --source-priority usenix --venue OSDI --year 2026
 search-bibtex search-title "Self-Instruct: Aligning Language Models with Self-Generated Instructions; DFlash: Block Diffusion for Flash Speculative Decoding"
 
 printf 'Self-Instruct: Aligning Language Models with Self-Generated Instructions; DFlash: Block Diffusion for Flash Speculative Decoding' \
@@ -276,7 +278,7 @@ Minimal example:
 limit = 10
 timeout_seconds = 30
 parallel = true
-source_priority = ["dblp", "arxiv", "crossref", "openalex", "doi"]
+source_priority = ["usenix", "dblp", "arxiv", "crossref", "openalex", "doi"]
 # Add "semantic-scholar" above after configuring semantic_scholar_api_key below.
 
 [search.weights]
@@ -304,7 +306,7 @@ For all options and custom HTTP JSON source definitions, see [Configuration](doc
 | `metadata <pdf>` | Extract metadata and generated search queries from the opening pages of a PDF. |
 | `search <pdf>` | Search and rank candidates; opens the interactive selector in a TTY when multiple results are found, or outputs JSON otherwise. |
 | `select <pdf>` | Search and choose interactively, or print a single result with `--select-index`. |
-| `search-title [titles...]` | Search by title strings passed as arguments or piped via stdin. |
+| `search-title [titles...]` | Search titles or USENIX presentation URLs from arguments or stdin. Use `--venue` and `--year` to search a specific conference schedule. |
 | `update <bibtex>` | Refresh entries in an existing `.bib` file while keeping original citation keys. |
 
 Interactive selector keys:

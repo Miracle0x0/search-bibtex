@@ -17,6 +17,7 @@ import { builtinPaperSources } from "../src/types.js";
 describe("defaultSearchPreferences", () => {
   it("keeps source priorities and weights explicit", () => {
     expect(builtinPaperSources).toEqual([
+      "usenix",
       "dblp",
       "arxiv",
       "crossref",
@@ -25,6 +26,7 @@ describe("defaultSearchPreferences", () => {
       "semantic-scholar"
     ]);
     expect(defaultSearchPreferences.sourcePriority).toEqual([
+      "usenix",
       "dblp",
       "arxiv",
       "crossref",

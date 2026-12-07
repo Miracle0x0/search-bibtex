@@ -1,3 +1,5 @@
+import type { BibtexRecord } from "./bibtex.js";
+import type { BibliographicCandidate } from "./ranking.js";
 import type { HttpErrorKind, PaperSource, SearchSourceError, SourceCredentials } from "./types.js";
 
 export type FetchLike = typeof fetch;
@@ -103,6 +105,96 @@ export class HttpRequestError extends Error {
   }
 }
 
+class SearchCache<T> {
+  private readonly resolved = new Map<string, T>();
+  private readonly inFlight = new Map<
+    string,
+    { controller: AbortController; promise: Promise<T>; waiters: number }
+  >();
+
+  get(
+    cacheKey: string,
+    signal: AbortSignal | undefined,
+    factory: (sharedSignal: AbortSignal) => Promise<T>
+  ): Promise<T> {
+    if (signal?.aborted) {
+      return Promise.reject(signal.reason ?? createAbortError());
+    }
+
+    const cached = this.resolved.get(cacheKey);
+    if (cached !== undefined) {
+      return Promise.resolve(cached);
+    }
+
+    let entry = this.inFlight.get(cacheKey);
+    if (!entry) {
+      const controller = new AbortController();
+      const promise = factory(controller.signal).then(
+        (value) => {
+          if (this.inFlight.get(cacheKey)?.controller === controller && !controller.signal.aborted) {
+            this.inFlight.delete(cacheKey);
+            this.resolved.set(cacheKey, value);
+          }
+          return value;
+        },
+        (error) => {
+          if (this.inFlight.get(cacheKey)?.controller === controller) {
+            this.inFlight.delete(cacheKey);
+          }
+          throw error;
+        }
+      );
+      const created = { controller, waiters: 0, promise };
+      promise.catch(() => {});
+      this.inFlight.set(cacheKey, created);
+      entry = created;
+    }
+
+    const activeEntry = entry;
+    activeEntry.waiters += 1;
+
+    return new Promise<T>((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        signal?.removeEventListener("abort", onAbort);
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
+        const reason = signal?.reason ?? createAbortError();
+        if (activeEntry.waiters === 0) {
+          if (this.inFlight.get(cacheKey) === activeEntry) {
+            this.inFlight.delete(cacheKey);
+          }
+          activeEntry.controller.abort(reason);
+        }
+        reject(reason);
+      };
+
+      signal?.addEventListener("abort", onAbort, { once: true });
+
+      activeEntry.promise.then(
+        (value) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
+          resolve(value);
+        },
+        (error) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
+          reject(error);
+        }
+      );
+    });
+  }
+}
+
 export class SearchSession {
   readonly credentials?: SourceCredentials;
   readonly retry: ResolvedRetryPolicy;
@@ -110,11 +202,10 @@ export class SearchSession {
 
   private readonly hostStates = new Map<string, HostQueueState>();
   private readonly blockedHosts = new Map<string, { until: number; error: HttpRequestError }>();
-  private readonly bibtexResolved = new Map<string, string>();
-  private readonly bibtexInFlight = new Map<
-    string,
-    { controller: AbortController; promise: Promise<string>; waiters: number }
-  >();
+  readonly usenixSchedules = new SearchCache<Array<{ title: string; url: string }>>();
+  readonly usenixPapers = new SearchCache<BibtexRecord & { bibtex: string }>();
+  readonly dblpSearches = new SearchCache<BibliographicCandidate[]>();
+  private readonly bibtexCache = new SearchCache<string>();
 
   constructor(options: SearchSessionOptions = {}) {
     this.credentials = options.credentials;
@@ -172,87 +263,9 @@ export class SearchSession {
   getOrFetchBibtex(
     cacheKey: string,
     signal: AbortSignal | undefined,
-    factory: (sharedSignal: AbortSignal) => Promise<string>
+    factory: (signal: AbortSignal) => Promise<string>
   ): Promise<string> {
-    if (signal?.aborted) {
-      return Promise.reject(signal.reason ?? createAbortError());
-    }
-
-    const cached = this.bibtexResolved.get(cacheKey);
-    if (cached !== undefined) {
-      return Promise.resolve(cached);
-    }
-
-    let entry = this.bibtexInFlight.get(cacheKey);
-    if (!entry) {
-      const controller = new AbortController();
-      const created = {
-        controller,
-        waiters: 0,
-        promise: Promise.resolve("")
-      };
-      created.promise = factory(controller.signal).then(
-        (value) => {
-          if (this.bibtexInFlight.get(cacheKey) === created && !controller.signal.aborted) {
-            this.bibtexInFlight.delete(cacheKey);
-            this.bibtexResolved.set(cacheKey, value);
-          }
-          return value;
-        },
-        (error) => {
-          if (this.bibtexInFlight.get(cacheKey) === created) {
-            this.bibtexInFlight.delete(cacheKey);
-          }
-          throw error;
-        }
-      );
-      created.promise.catch(() => {});
-      this.bibtexInFlight.set(cacheKey, created);
-      entry = created;
-    }
-
-    const activeEntry = entry;
-    activeEntry.waiters += 1;
-
-    return new Promise<string>((resolve, reject) => {
-      let settled = false;
-      const cleanup = () => {
-        signal?.removeEventListener("abort", onAbort);
-      };
-      const onAbort = () => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
-        const reason = signal?.reason ?? createAbortError();
-        if (activeEntry.waiters === 0) {
-          if (this.bibtexInFlight.get(cacheKey) === activeEntry) {
-            this.bibtexInFlight.delete(cacheKey);
-          }
-          activeEntry.controller.abort(reason);
-        }
-        reject(reason);
-      };
-
-      signal?.addEventListener("abort", onAbort, { once: true });
-
-      activeEntry.promise.then(
-        (value) => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
-          resolve(value);
-        },
-        (error) => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
-          reject(error);
-        }
-      );
-    });
+    return this.bibtexCache.get(cacheKey, signal, factory);
   }
 
   schedule<T>(host: string, signal: AbortSignal | undefined, fn: () => Promise<T>): Promise<T> {
@@ -691,6 +704,8 @@ function hostPolicyFor(bucket: string, credentials?: SourceCredentials): HostPol
         return { maxConcurrent: 2, minIntervalMs: 350 };
       }
       return { maxConcurrent: 1, minIntervalMs: 1000 };
+    case "www.usenix.org":
+      return { maxConcurrent: 1, minIntervalMs: 10000 };
     case "doi.org":
       return { maxConcurrent: 1, minIntervalMs: 250 };
     case "export.arxiv.org":

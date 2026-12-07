@@ -112,7 +112,7 @@ export const defaultConfigToml = `[search]
 limit = 10
 timeout_seconds = 30
 parallel = true
-source_priority = ["dblp", "arxiv", "crossref", "openalex", "doi"]
+source_priority = ["usenix", "dblp", "arxiv", "crossref", "openalex", "doi"]
 # Add "semantic-scholar" above after configuring semantic_scholar_api_key below.
 
 [search.weights]

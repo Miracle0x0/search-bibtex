@@ -1,11 +1,12 @@
 import type { BibtexRecord } from "./bibtex.js";
 import type { FetchLike, FetchRequestOptions, SearchSession } from "./http.js";
 import type { BibliographicCandidate } from "./ranking.js";
-import type { PaperSource, PdfMetadataCandidate, SearchQueryCandidate, SourceCredentials } from "./types.js";
+import type { PaperSource, PdfMetadataCandidate, SearchQueryCandidate, SearchSourceError, SourceCredentials } from "./types.js";
 
 export interface SourceSearchContext {
   metadata: PdfMetadataCandidate;
   queries: SearchQueryCandidate[];
+  onCandidateError?: (error: SearchSourceError) => void;
   fetcher: FetchLike;
   signal?: AbortSignal;
   limit: number;

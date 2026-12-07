@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { extractArxivId, extractDoi, normalizeWhitespace } from "./queries.js";
+import { extractArxivId, extractDoi, normalizeWhitespace, usenixPresentationUrl } from "./queries.js";
 import type { PdfDocumentSnapshot, PdfMetadataCandidate } from "./types.js";
 
 export * from "./queries.js";
@@ -36,9 +36,25 @@ export function buildMetadataCandidate(snapshot: PdfDocumentSnapshot): PdfMetada
   const filename = path.basename(snapshot.filePath);
   const filenameText = filename.replace(/\.pdf$/i, "");
   const combinedText = `${filenameText}\n${snapshot.info.title ?? ""}\n${snapshot.info.author ?? ""}\n${snapshot.text}`;
-  const titleMatch = detectTitle(snapshot);
+  const beforeBody = snapshot.text.trimStart().split(/^\s*(?:abstract|(?:1[.\s]+)?introduction|references)\s*$/im, 1)[0];
+  const cover = beforeBody.match(/^This paper is included in the Proceedings of (.+?)(?:\.\s|\n(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec))/ims);
+  const frontMatter = cover ? beforeBody : beforeBody.split(/\r?\n\r?\n/, 1)[0];
+  const urls = new Set(frontMatter.split(/\r?\n/).map(line => usenixPresentationUrl(line)).filter((url): url is string => !!url));
+  const [onlyUrl] = urls;
+  const url = urls.size === 1 ? onlyUrl : undefined;
+  let paper = snapshot;
+  if (cover && url) {
+    const linkIndex = snapshot.lines.findIndex(line => usenixPresentationUrl(line) === url);
+    const sponsorIndex = snapshot.lines.findIndex(line => /is sponsored by\s*$/i.test(line));
+    if (linkIndex >= 0 && linkIndex + 1 < snapshot.lines.length) {
+      paper = { ...snapshot, lines: snapshot.lines.slice(linkIndex + 1) };
+    } else if (sponsorIndex >= 0 && sponsorIndex < linkIndex) {
+      paper = { ...snapshot, lines: snapshot.lines.slice(sponsorIndex + 1, linkIndex) };
+    }
+  }
+  const titleMatch = detectTitle(paper);
   const title = cleanTitle(snapshot.info.title) ?? titleMatch.title ?? titleFromFilename(filenameText);
-  const authors = parseAuthors(snapshot, titleMatch.endLineIndex);
+  const authors = parseAuthors(paper, titleMatch.endLineIndex);
   const doi = extractDoi(combinedText);
   const arxivId = extractArxivId(combinedText);
   const year = detectYear(filenameText, snapshot.text, arxivId);
@@ -48,6 +64,8 @@ export function buildMetadataCandidate(snapshot: PdfDocumentSnapshot): PdfMetada
     pageCount: snapshot.pageCount,
     title,
     authors,
+    ...(url && { url }),
+    ...(cover && { venue: normalizeWhitespace(cover[1]) }),
     year,
     doi,
     arxivId,
@@ -160,6 +178,9 @@ function isAffiliation(line: string): boolean {
 }
 
 function looksLikeAuthorLine(line: string): boolean {
+  if (/^(?:\p{Lu}[\p{L}.’'-]+(?:[ -]\p{Lu}[\p{L}.’'-]*)+,\s*){2,}(?:and\s+)?\p{Lu}/u.test(line)) {
+    return true;
+  }
   if (/[♣♢♡♠†‡∗*]/.test(line)) {
     return true;
   }
@@ -190,7 +211,8 @@ function parseAuthors(snapshot: PdfDocumentSnapshot, titleEndLineIndex: number):
   const authorLines = lines.slice(titleEndLineIndex + 1, end);
   const authors: string[] = [];
 
-  for (const line of authorLines) {
+  for (const [index, line] of authorLines.entries()) {
+    if (FOOTNOTE_LINE.test(authorLines[index - 1] ?? "") && /^[A-Z]{2,}(?:\s+[A-Z]{2,})+$/.test(line)) break;
     if (isFrontMatter(line)) {
       continue;
     }
@@ -209,7 +231,7 @@ function splitAuthorText(value: string): string[] {
       .replace(/[♣♢♡♠†‡∗*+]/g, " ")
       .replace(/\b[0-9]+(?:,[0-9]+)*\b/g, " ")
       .replace(
-        /\s*,\s*.*\b(University|Institute|School|Department|Huawei|DeepSeek|Microsoft|Google|Meta|Amazon)\b.*$/i,
+        /\s*,\s*[^,;]*\b(University|Institute|School|Department|MIT|Huawei|DeepSeek|Microsoft|Google|Meta|Amazon)\b[^;]*/gi,
         ""
       )
       .replace(/\s+/g, " ")

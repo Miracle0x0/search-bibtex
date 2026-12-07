@@ -25,7 +25,7 @@ search-bibtex config-template > ~/.config/search-bibtex/config.toml
 limit = 10
 timeout_seconds = 30
 parallel = true
-source_priority = ["dblp", "arxiv", "crossref", "openalex", "doi"]
+source_priority = ["usenix", "dblp", "arxiv", "crossref", "openalex", "doi"]
 # 配置 semantic_scholar_api_key 后可加入 "semantic-scholar"
 
 [search.weights]
@@ -49,11 +49,12 @@ source = 0.05
 | `search.limit` | `--limit <count>` | `10` | 最多返回的候选条目数量。 |
 | `search.timeout_seconds` | `--timeout <seconds>` | `30` | 超时时间（秒）。并行模式下按单个来源检索或单条候选 BibTeX 抓取操作的整体耗时计算（包含排队、退避与重试）；串行模式下按整个检索与 BibTeX 抓取阶段总耗时计算。 |
 | `search.parallel` | `--parallel` / `--no-parallel` | `true` | 是否同时向多个来源发起并行检索。 |
-| `search.source_priority` | `--source-priority <sources>` | `["dblp", "arxiv", "crossref", "openalex", "doi"]` | 参与检索的来源列表及其优先顺序。 |
+| `search.source_priority` | `--source-priority <sources>` | `["usenix", "dblp", "arxiv", "crossref", "openalex", "doi"]` | 参与检索的来源列表及其优先顺序。 |
 
 内置来源包括：
 
 ```text
+usenix
 dblp
 arxiv
 crossref
@@ -61,6 +62,8 @@ openalex
 doi
 semantic-scholar
 ```
+
+USENIX 直接读取论文页的官方 BibTeX。仅有标题时，使用 DBLP 定位论文页；指定 OSDI、NSDI、FAST、USENIX Security 或 USENIX ATC 及年份时，从对应的会议议程检索。
 
 由于匿名请求 Semantic Scholar 会迅速触发共享池 HTTP 429，默认 `source_priority` 已移除了 `semantic-scholar`；配置 `semantic_scholar_api_key` 后可将其加回。
 

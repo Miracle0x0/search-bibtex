@@ -8,7 +8,7 @@ import {
 } from "./settings.mjs";
 
 const sourceLabels = {
-  dblp: "DBLP", arxiv: "arXiv", crossref: "Crossref", openalex: "OpenAlex",
+  usenix: "USENIX", dblp: "DBLP", arxiv: "arXiv", crossref: "Crossref", openalex: "OpenAlex",
   doi: "DOI", "semantic-scholar": "Semantic Scholar"
 };
 

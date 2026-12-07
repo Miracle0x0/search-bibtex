@@ -1,6 +1,9 @@
+import { parse } from "node-html-parser";
+
+import { bibtexDisplayText, parseBibtexLikeText } from "./bibtex-syntax.js";
 import type { FetchLike, FetchRequestOptions } from "./http.js";
 import { fetchText, HttpRequestError, toSourceError } from "./http.js";
-import { normalizeWhitespace, stripArxivVersion } from "./queries.js";
+import { normalizeWhitespace, stripArxivVersion, usenixPresentationUrl } from "./queries.js";
 import type { SearchResult, SearchSourceError } from "./types.js";
 
 export interface BibtexRecord {
@@ -25,6 +28,9 @@ export async function fetchBibtexForRecord(
   fetcher: FetchLike,
   options: FetchRequestOptions = {}
 ): Promise<string> {
+  if (record.source === "usenix") {
+    return (await fetchUsenixPaper(record.url, fetcher, options)).bibtex;
+  }
   if (record.source === "dblp" && record.sourceId) {
     return fetchDblpBibtex(record.sourceId, fetcher, options);
   }
@@ -45,6 +51,10 @@ export async function fetchBibtexForRecordWithFallback(
     throw options.signal.reason ?? new Error("Aborted");
   }
 
+  if (record.source === "usenix") {
+    const paper = await fetchUsenixPaper(record.url, fetcher, options);
+    return { bibtex: paper.bibtex, warnings: [] };
+  }
   if (record.source === "doi") {
     if (!record.doi) {
       throw new Error(`DOI source record "${record.title}" is missing a DOI.`);
@@ -120,6 +130,43 @@ export async function fetchDblpBibtex(
   return options.session
     ? options.session.getOrFetchBibtex(`dblp:${key}`, options.signal, fetchEntry)
     : fetchEntry(options.signal);
+}
+
+export async function fetchUsenixPaper(
+  page: string | undefined,
+  fetcher: FetchLike,
+  options: FetchRequestOptions = {}
+): Promise<BibtexRecord & { bibtex: string }> {
+  const url = usenixPresentationUrl(page);
+  if (!url) throw new Error("USENIX record requires a presentation URL.");
+  const readPaper = async (signal?: AbortSignal) => {
+    const html = await fetchText(fetcher, url, "text/html", { ...options, signal });
+    const entries = parse(html).querySelectorAll(".bibtex-text-entry");
+    if (entries.length !== 1) {
+      throw new HttpRequestError(`Expected one official BibTeX entry at ${url}, found ${entries.length}.`, url, 200, { kind: "invalid-response" });
+    }
+    const bibtex = entries[0].textContent.trim().replace(/\n[ \t]*\n/g, "\n");
+    const parsed = parseBibtexLikeText(bibtex);
+    const fields = new Map(parsed?.fields);
+    const field = (key: string) => {
+      const raw = fields.get(key);
+      return raw && normalizeWhitespace(bibtexDisplayText(raw.replace(/^[{"]([\s\S]*)[}"]$/, "$1")));
+    };
+    const title = field("title");
+    if (!parsed?.citationKey || !title) {
+      throw new HttpRequestError(`Invalid paper BibTeX at ${url}.`, url, 200, { kind: "invalid-response" });
+    }
+    const year = field("year");
+    return {
+      source: "usenix", sourceId: parsed.citationKey, url, title,
+      authors: field("author")?.split(/\s+and\s+/i) ?? [],
+      year: year && /^\d{4}$/.test(year) ? Number(year) : undefined,
+      venue: field("booktitle"), doi: field("doi"), bibtex
+    };
+  };
+  return options.session
+    ? options.session.usenixPapers.get(url, options.signal, readPaper)
+    : readPaper(options.signal);
 }
 
 export function validateFetchedBibtex(raw: string, url: string, status?: number): string {
@@ -214,264 +261,4 @@ function citationKey(record: BibtexRecord): string {
 
 function escapeBibtexValue(value: string): string {
   return normalizeWhitespace(value.replace(/<[^>]+>/g, " ")).replace(/[{}]/g, "");
-}
-
-function parseBibtexLikeText(value: string): { entryType: string; citationKey?: string; fields: Array<[string, string]> } | undefined {
-  const header = value.match(/^@([A-Za-z][A-Za-z0-9_-]*)\s*([({])/s);
-  if (!header) {
-    return undefined;
-  }
-
-  const entryEnd = findFirstEntryEnd(value, header[0].length, header[2]);
-  if (entryEnd !== value.length - 1) {
-    return undefined;
-  }
-
-  const entryType = header[1];
-  const body = value.slice(header[0].length, entryEnd);
-  const separatorIndex = findTopLevelComma(body);
-  const head = separatorIndex === -1 ? body.trim() : body.slice(0, separatorIndex).trim();
-  const citationKey = head || undefined;
-  const fieldText = separatorIndex === -1 ? "" : body.slice(separatorIndex + 1);
-  return {
-    entryType,
-    citationKey,
-    fields: parseBibtexFieldPairs(fieldText)
-  };
-}
-
-function findFirstEntryEnd(value: string, startIndex: number, openDelimiter: string): number {
-  const closeDelimiter = openDelimiter === "{" ? "}" : ")";
-  let depth = 1;
-  let inQuote = false;
-  let escaped = false;
-
-  for (let index = startIndex; index < value.length; index += 1) {
-    const char = value[index];
-    if (inQuote) {
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (char === "\\") {
-        escaped = true;
-        continue;
-      }
-      if (char === "\"") {
-        inQuote = false;
-      }
-      continue;
-    }
-
-    if (char === "\"") {
-      inQuote = true;
-      continue;
-    }
-    if (char === openDelimiter) {
-      depth += 1;
-      continue;
-    }
-    if (char === closeDelimiter) {
-      depth -= 1;
-      if (depth === 0) {
-        return index;
-      }
-    }
-  }
-
-  return -1;
-}
-
-function parseBibtexFieldPairs(text: string): Array<[string, string]> {
-  const fields: Array<[string, string]> = [];
-  for (const segment of splitTopLevelSegments(text)) {
-    const equalsIndex = findTopLevelEquals(segment);
-    if (equalsIndex === -1) {
-      continue;
-    }
-
-    const name = segment.slice(0, equalsIndex).trim().toLowerCase();
-    const value = segment.slice(equalsIndex + 1).trim();
-    if (!name || !value) {
-      continue;
-    }
-
-    fields.push([name, value]);
-  }
-  return fields;
-}
-
-function splitTopLevelSegments(text: string): string[] {
-  const segments: string[] = [];
-  let current = "";
-  let braceDepth = 0;
-  let parenDepth = 0;
-  let inQuote = false;
-  let escaped = false;
-
-  for (const char of text) {
-    if (inQuote) {
-      current += char;
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (char === "\\") {
-        escaped = true;
-        continue;
-      }
-      if (char === "\"") {
-        inQuote = false;
-      }
-      continue;
-    }
-
-    if (char === "\"") {
-      inQuote = true;
-      current += char;
-      continue;
-    }
-
-    if (char === "{") {
-      braceDepth += 1;
-      current += char;
-      continue;
-    }
-
-    if (char === "}") {
-      braceDepth = Math.max(0, braceDepth - 1);
-      current += char;
-      continue;
-    }
-
-    if (char === "(") {
-      parenDepth += 1;
-      current += char;
-      continue;
-    }
-
-    if (char === ")") {
-      parenDepth = Math.max(0, parenDepth - 1);
-      current += char;
-      continue;
-    }
-
-    if (char === "," && braceDepth === 0 && parenDepth === 0) {
-      if (current.trim()) {
-        segments.push(current.trim());
-      }
-      current = "";
-      continue;
-    }
-
-    current += char;
-  }
-
-  if (current.trim()) {
-    segments.push(current.trim());
-  }
-
-  return segments;
-}
-
-function findTopLevelComma(text: string): number {
-  let braceDepth = 0;
-  let parenDepth = 0;
-  let inQuote = false;
-  let escaped = false;
-
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index];
-    if (inQuote) {
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (char === "\\") {
-        escaped = true;
-        continue;
-      }
-      if (char === "\"") {
-        inQuote = false;
-      }
-      continue;
-    }
-
-    if (char === "\"") {
-      inQuote = true;
-      continue;
-    }
-    if (char === "{") {
-      braceDepth += 1;
-      continue;
-    }
-    if (char === "}") {
-      braceDepth = Math.max(0, braceDepth - 1);
-      continue;
-    }
-    if (char === "(") {
-      parenDepth += 1;
-      continue;
-    }
-    if (char === ")") {
-      parenDepth = Math.max(0, parenDepth - 1);
-      continue;
-    }
-    if (char === "," && braceDepth === 0 && parenDepth === 0) {
-      return index;
-    }
-  }
-
-  return -1;
-}
-
-function findTopLevelEquals(text: string): number {
-  let braceDepth = 0;
-  let parenDepth = 0;
-  let inQuote = false;
-  let escaped = false;
-
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index];
-    if (inQuote) {
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (char === "\\") {
-        escaped = true;
-        continue;
-      }
-      if (char === "\"") {
-        inQuote = false;
-      }
-      continue;
-    }
-
-    if (char === "\"") {
-      inQuote = true;
-      continue;
-    }
-    if (char === "{") {
-      braceDepth += 1;
-      continue;
-    }
-    if (char === "}") {
-      braceDepth = Math.max(0, braceDepth - 1);
-      continue;
-    }
-    if (char === "(") {
-      parenDepth += 1;
-      continue;
-    }
-    if (char === ")") {
-      parenDepth = Math.max(0, parenDepth - 1);
-      continue;
-    }
-    if (char === "=" && braceDepth === 0 && parenDepth === 0) {
-      return index;
-    }
-  }
-
-  return -1;
 }

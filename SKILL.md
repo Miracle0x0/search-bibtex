@@ -24,7 +24,7 @@ Use this skill for the `search-bibtex` binary. The binary is independent of Pape
 3. Search and rank candidates. In a TTY, `search` opens the selector; when piped, it prints JSON:
 
    ```bash
-   search-bibtex search <pdf-path> --limit 10 --timeout 30 --source-priority dblp,arxiv,crossref,openalex,doi
+   search-bibtex search <pdf-path> --limit 10 --timeout 30 --source-priority usenix,dblp,arxiv,crossref,openalex,doi
    ```
 
    Parallel source search is enabled by default. Use `--no-parallel` only when serial lookup is explicitly wanted. If the user has a config file, pass `--config <path>` and let CLI flags override it.
@@ -34,7 +34,7 @@ Use this skill for the `search-bibtex` binary. The binary is independent of Pape
 5. Let the user choose a BibTeX entry:
 
    ```bash
-   search-bibtex select <pdf-path> --limit 10 --timeout 30 --source-priority dblp,arxiv,crossref,openalex,doi
+   search-bibtex select <pdf-path> --limit 10 --timeout 30 --source-priority usenix,dblp,arxiv,crossref,openalex,doi
    ```
 
 6. If the user already has a `.bib` file and wants refreshed fields without changing citation keys:
@@ -54,13 +54,13 @@ Use this skill for the `search-bibtex` binary. The binary is independent of Pape
 The built-in default source order excludes `semantic-scholar` to avoid shared-pool HTTP 429 rate limits:
 
 ```text
-dblp,arxiv,crossref,openalex,doi
+usenix,dblp,arxiv,crossref,openalex,doi
 ```
 
 Include `semantic-scholar` when the user has configured `--semantic-scholar-api-key` / `SEMANTIC_SCHOLAR_API_KEY` / `semantic_scholar_api_key`:
 
 ```bash
---source-priority dblp,arxiv,crossref,openalex,semantic-scholar,doi
+--source-priority usenix,dblp,arxiv,crossref,openalex,semantic-scholar,doi
 ```
 
 All search commands (`search`, `select`, `search-title`, `update`) also accept `--openalex-api-key`, `--semantic-scholar-api-key`, `--crossref-mailto`, and `--crossref-plus-api-token` (or the corresponding `[credentials]` keys in `config.toml` and `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY`, `CROSSREF_MAILTO`, `CROSSREF_PLUS_API_TOKEN` environment variables).

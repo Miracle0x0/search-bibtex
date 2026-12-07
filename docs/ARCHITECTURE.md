@@ -34,11 +34,12 @@ pdf.ts / metadata.ts / bibtex-file.ts    zotero-plugin/src/search.ts
 | `pdf.ts` | Reads local PDFs and extracts a text snapshot from the opening pages. |
 | `metadata.ts` / `queries.ts` | Extracts metadata from PDF snapshots and builds normalized search queries from DOIs, arXiv IDs, titles, and authors. |
 | `http.ts` | Wraps JSON/text `fetch` requests, provides `SearchSession` per-host concurrency/rate limiting, transient 429/503 retries with `Retry-After`, manual redirect inspection (up to 20 hops) with pre-follow target cooldown checks and full-origin (`protocol + host + port`) credential scoping when the supplied `fetcher` exposes manual 3xx responses (such as Node.js `fetch` and the Zotero host bridge; if a browser `fetch` returns `opaqueredirect`, authenticated requests are refused while unauthenticated requests strip origin-scoped headers and fall back to browser-managed redirects without pre-follow target cooldown checks), session circuit breaking (e.g. bot challenges and exhausted OpenAlex daily budgets), BibTeX deduplication caching, and typed `HttpRequestError` classification. |
+| `usenix.ts` | Finds papers by presentation URL, conference schedule or DBLP electronic edition and retrieves the publisher’s BibTeX. |
 | `source.ts` | Defines the common interface implemented by built-in and custom sources. |
 | `custom-source.ts` | Runs declarative `http-json` custom sources, JSON path extraction, and configurable BibTeX strategies. |
 | `search.ts` | Orchestrates parallel or serial multi-source queries (including DBLP official SPARQL fallback and OpenAlex 0-credit singleton DOI lookups), normalizes records, ranks candidates, and retrieves BibTeX in batches with structured fallbacks. |
 | `ranking.ts` | Scores candidates on title, author, year, identifier, and source priority. |
-| `bibtex.ts` | Fetches BibTeX from DBLP/DOI, validates returned entries, or generates BibTeX from structured metadata. |
+| `bibtex.ts` | Fetches BibTeX from USENIX, DBLP or DOI, validates returned entries, or generates BibTeX from structured metadata. |
 | `bibtex-file.ts` | Parses existing `.bib` files, searches for refreshed entries, and rewrites them while preserving original citation keys. |
 | `selection.ts` | Manages the interactive TTY session, schedules redraws, and restores terminal state on exit. |
 | `selection-state.ts` / `selection-view.ts` | Translates keystrokes into navigation/filter state and renders candidates and BibTeX previews to fit the terminal. |
@@ -48,9 +49,10 @@ pdf.ts / metadata.ts / bibtex-file.ts    zotero-plugin/src/search.ts
 
 ## Bibliography Sources
 
-Built-in sources (the first five form the default `sourcePriority`; `semantic-scholar` is built-in and enabled when configured):
+Built-in sources (the first six form the default `sourcePriority`; `semantic-scholar` is built-in and enabled when configured):
 
 ```text
+usenix
 dblp
 arxiv
 crossref
@@ -59,15 +61,15 @@ doi
 semantic-scholar
 ```
 
-Every built-in source executes real HTTP requests and parses real responses. External failures are caught in `searchBibtex()` and reported in `sourceErrors`. If a search returns zero candidates alongside source errors, the CLI exits with a non-zero status.
+The DOI source creates a candidate from the input identifier and queries the DOI service during BibTeX retrieval. External failures are caught in `searchBibtex()` and reported in `sourceErrors`. If a search returns zero candidates alongside source errors, the CLI exits with a non-zero status.
 
 To add a new built-in source, update:
 
 1. `builtinPaperSources` in `src/types.ts` (validation and the Zotero source selector pick up the full built-in list), and `defaultSourcePriority` in `src/defaults.ts` if the new source should be enabled by default.
 2. `defaultConfigToml` in `src/config.ts`.
 3. Source querying, normalization, and registration in `src/search.ts`.
-4. Source-specific BibTeX fetching in `src/bibtex.ts`, if needed.
-5. Source display labels in `zotero-plugin/addon/content/preferences.mjs`, plus unit/host tests.
+4. The source’s `fetchBibtex` method for source-specific retrieval.
+5. Source display labels in `zotero-plugin/addon/content/preferences.mjs` / `selector.mjs`, plus unit/host tests.
 6. Documentation in `README.md`, `docs/CONFIGURATION*.md`, `docs/ARCHITECTURE*.md`, and `SKILL.md`.
 
 Custom sources require no code changes—users define them under `[[sources]]` in `config.toml`.
@@ -76,7 +78,7 @@ Custom sources require no code changes—users define them under `[[sources]]` i
 
 `rankBibliographicCandidates(metadata, candidates, preferences)` scores every candidate and populates both `SearchResult.score` and `SearchResult.scoreBreakdown` so JSON consumers and interactive UIs can inspect how a match ranked.
 
-`SearchPreferences.sourcePriority` controls both which sources run and their source-priority bonus (earlier sources score higher and run first in serial mode). `SearchPreferences.weights` supplies the per-field multipliers.
+`SearchPreferences.sourcePriority` controls both which sources run and their source-priority bonus (earlier sources score higher and run first in serial mode). `SearchPreferences.weights` supplies the per-field multipliers. When the source weight is positive, versions with the same title and author list that include a USENIX record follow source priority within their ranked positions. Conflicting publication DOIs, publication years or USENIX presentation URLs retain the weighted score order.
 
 ## CLI Boundary
 

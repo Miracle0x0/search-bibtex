@@ -6,8 +6,9 @@ import { defaultSearchPreferences, defaultSearchTimeoutMs } from "./defaults.js"
 import { createCustomSearchSource } from "./custom-source.js";
 import type { FetchLike, FetchRequestOptions, RetryPolicy, SearchSession } from "./http.js";
 import { createSearchSession, fetchJson, fetchText, HttpRequestError, toSourceError } from "./http.js";
-import { extractArxivId, generateSearchQueries, normalizeWhitespace, stripArxivVersion } from "./queries.js";
+import { extractArxivId, generateSearchQueries, normalizeWhitespace, stripArxivVersion, usenixPresentationUrl } from "./queries.js";
 import { type BibliographicCandidate, rankBibliographicCandidates } from "./ranking.js";
+import { createUsenixSource } from "./usenix.js";
 import type { SearchSource, SearchSourceRegistry, SourceSearchContext } from "./source.js";
 import type {
   PaperSource,
@@ -120,6 +121,7 @@ export async function searchBibtex(
           fetcher,
           signal: timeout.signal,
           limit: preferences.limit,
+          onCandidateError: error => sourceErrors.push(error),
           credentials,
           session
         }));
@@ -236,7 +238,7 @@ async function searchBibtexParallel(
 ): Promise<SearchResponse> {
   parentSignal?.throwIfAborted();
   const candidatesBySource: Array<BibliographicCandidate[] | undefined> = new Array(preferences.sourcePriority.length);
-  const sourceErrorsBySource: Array<SearchSourceError | undefined> = new Array(preferences.sourcePriority.length);
+  const sourceErrorsBySource: SearchSourceError[][] = preferences.sourcePriority.map(() => []);
   const completedSources: PaperSource[] = [];
   const failedSources: PaperSource[] = [];
 
@@ -256,17 +258,18 @@ async function searchBibtexParallel(
         fetcher,
         signal: timeout.signal,
         limit: preferences.limit,
+        onCandidateError: error => sourceErrorsBySource[index].push(error),
         credentials,
         session
       });
       completedSources.push(source);
     } catch (error) {
       failedSources.push(source);
-      sourceErrorsBySource[index] = toSourceError(
+      sourceErrorsBySource[index].push(toSourceError(
         source,
         queries[0]?.value ?? metadata.title ?? metadata.filePath,
         error
-      );
+      ));
     } finally {
       timeout.cleanup();
       onProgress?.({
@@ -286,7 +289,7 @@ async function searchBibtexParallel(
       metadata,
       queries,
       results: [],
-      sourceErrors: sourceErrorsBySource.filter((error): error is SearchSourceError => error !== undefined)
+      sourceErrors: sourceErrorsBySource.flat()
     };
   }
   const ranked = rankBibliographicCandidates(metadata, candidates, preferences).slice(0, maxCandidatesToTry);
@@ -343,7 +346,7 @@ async function searchBibtexParallel(
     queries,
     results: collectedResults.slice(0, targetCount),
     sourceErrors: [
-      ...sourceErrorsBySource.filter((error): error is SearchSourceError => error !== undefined),
+      ...sourceErrorsBySource.flat(),
       ...bibtexErrorsByIndex.flat()
     ]
   };
@@ -406,6 +409,9 @@ async function searchSource(
   if (!registeredSource) {
     throw new Error(`Unknown search source: ${source}`);
   }
+  if (source !== "usenix" && context.queries.every(query => query.kind === "url")) {
+    return [];
+  }
   return registeredSource.search(context);
 }
 
@@ -417,15 +423,7 @@ async function fetchBibtexForCandidate(
 ): Promise<BibtexFetchOutcome> {
   const registeredSource = sourceRegistry.get(candidate.source);
   if (registeredSource?.fetchBibtex) {
-    return {
-      bibtex: await registeredSource.fetchBibtex(candidate, {
-        fetcher,
-        signal: options.signal,
-        session: options.session,
-        credentials: options.credentials
-      }),
-      warnings: []
-    };
+    return { bibtex: await registeredSource.fetchBibtex(candidate, { ...options, fetcher }), warnings: [] };
   }
   return fetchBibtexForRecordWithFallback(candidate, fetcher, options);
 }
@@ -438,6 +436,7 @@ function assertRegisteredSources(sourcePriority: PaperSource[], sourceRegistry: 
 }
 
 const builtinSearchSources: SearchSource[] = [
+  createUsenixSource(searchDblp),
   { name: "arxiv", search: searchArxiv },
   { name: "crossref", search: searchCrossref },
   { name: "semantic-scholar", search: searchSemanticScholar },
@@ -447,6 +446,13 @@ const builtinSearchSources: SearchSource[] = [
 ];
 
 async function searchDblp(context: SourceSearchContext): Promise<BibliographicCandidate[]> {
+  const { metadata, queries, limit, session, signal } = context;
+  if (!session) return queryDblp(context);
+  const key = JSON.stringify([metadata.title ?? queries[0]?.value, metadata.doi, limit]);
+  return session.dblpSearches.get(key, signal, sharedSignal => queryDblp({ ...context, signal: sharedSignal }));
+}
+
+async function queryDblp(context: SourceSearchContext): Promise<BibliographicCandidate[]> {
   if (context.session?.getBlockedHostError("dblp.org")?.kind === "bot-challenge") {
     return await searchDblpSparql(context);
   }
@@ -534,7 +540,7 @@ function buildDblpSparqlDoiQuery(rawDoi: string, limit: number): string | undefi
   const boundedLimit = Math.max(1, limit);
   return [
     "PREFIX dblp: <https://dblp.org/rdf/schema#>",
-    'SELECT ?pub ?title ?year ?venue ?doi (GROUP_CONCAT(DISTINCT CONCAT(STR(?ord), "::", COALESCE(?sigName, ?creatorName)); SEPARATOR="||") AS ?authors) WHERE {',
+    'SELECT ?pub ?title ?year ?venue ?doi (SAMPLE(?usenixPage) AS ?page) (GROUP_CONCAT(DISTINCT CONCAT(STR(?ord), "::", COALESCE(?sigName, ?creatorName)); SEPARATOR="||") AS ?authors) WHERE {',
     "  {",
     "    SELECT ?pub ?title ?doi WHERE {",
     `      VALUES ?doi { <${lowerUri}> <${upperUri}> }`,
@@ -544,6 +550,7 @@ function buildDblpSparqlDoiQuery(rawDoi: string, limit: number): string | undefi
     "  }",
     "  OPTIONAL { ?pub dblp:yearOfPublication ?year }",
     "  OPTIONAL { ?pub dblp:publishedIn ?venue }",
+    '  OPTIONAL { ?pub dblp:documentPage ?usenixPage . FILTER(REGEX(STR(?usenixPage), "^https?://(www[.])?usenix[.]org/conference/", "i")) }',
     "  OPTIONAL {",
     "    ?pub dblp:hasSignature ?sig .",
     "    ?sig a dblp:AuthorSignature ;",
@@ -617,10 +624,11 @@ function buildDblpSparqlTitleQuery(title: string, limit: number): string | undef
   return [
     "PREFIX dblp: <https://dblp.org/rdf/schema#>",
     "PREFIX ql: <http://qlever.cs.uni-freiburg.de/builtin-functions/>",
-    'SELECT ?pub ?title ?year ?venue ?doi (GROUP_CONCAT(DISTINCT CONCAT(STR(?ord), "::", COALESCE(?sigName, ?creatorName)); SEPARATOR="||") AS ?authors) WHERE {',
+    'SELECT ?pub ?title ?year ?venue ?doi (SAMPLE(?usenixPage) AS ?page) (GROUP_CONCAT(DISTINCT CONCAT(STR(?ord), "::", COALESCE(?sigName, ?creatorName)); SEPARATOR="||") AS ?authors) WHERE {',
     ...subquery,
     "  OPTIONAL { ?pub dblp:yearOfPublication ?year }",
     "  OPTIONAL { ?pub dblp:publishedIn ?venue }",
+    '  OPTIONAL { ?pub dblp:documentPage ?usenixPage . FILTER(REGEX(STR(?usenixPage), "^https?://(www[.])?usenix[.]org/conference/", "i")) }',
     "  OPTIONAL { ?pub dblp:doi ?doi }",
     "  OPTIONAL {",
     "    ?pub dblp:hasSignature ?sig .",
@@ -690,7 +698,7 @@ export function normalizeDblpSparqlBindings(response: DblpSparqlResponse): Bibli
       doi,
       arxivId,
       venue: normalizeDblpVenue(optionalString(binding.venue?.value)),
-      url: pubUri
+      url: usenixPresentationUrl(binding.page?.value) ?? pubUri
     }];
   }).filter(hasTitle);
 }
@@ -727,7 +735,7 @@ export function normalizeDblpHits(response: DblpSearchResponse): BibliographicCa
       doi,
       arxivId,
       venue: normalizeDblpVenue(info.venue),
-      url: firstStringValue(info.url)
+      url: toArray(info.ee).map(ee => usenixPresentationUrl(ee)).find(Boolean) ?? firstStringValue(info.url)
     }];
   }).filter(hasTitle);
 }
@@ -1207,6 +1215,7 @@ interface DblpSparqlValue {
 
 interface DblpSparqlBinding {
   pub?: DblpSparqlValue;
+  page?: DblpSparqlValue;
   title?: DblpSparqlValue;
   year?: DblpSparqlValue;
   venue?: DblpSparqlValue;

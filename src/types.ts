@@ -1,4 +1,5 @@
 export const builtinPaperSources = [
+  "usenix",
   "dblp",
   "arxiv",
   "crossref",
@@ -41,6 +42,8 @@ export interface PdfMetadataCandidate {
   year?: number;
   doi?: string;
   arxivId?: string;
+  url?: string;
+  venue?: string;
   textSample: string;
 }
 
@@ -57,7 +60,7 @@ export interface PdfDocumentSnapshot {
   lines: string[];
 }
 
-export type SearchQueryKind = "doi" | "arxiv" | "title" | "title-author";
+export type SearchQueryKind = "url" | "doi" | "arxiv" | "title" | "title-author";
 
 export interface SearchQueryCandidate {
   kind: SearchQueryKind;

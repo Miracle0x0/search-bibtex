@@ -1,5 +1,6 @@
 import { normalizeDoi } from "./bibtex.js";
-import { stripArxivVersion } from "./queries.js";
+import { bibtexDisplayText } from "./bibtex-syntax.js";
+import { stripArxivVersion, usenixPresentationUrl } from "./queries.js";
 import type {
   PaperSource,
   PdfMetadataCandidate,
@@ -31,7 +32,7 @@ export function rankBibliographicCandidates(
   candidates: BibliographicCandidate[],
   preferences: SearchPreferences
 ): RankedBibliographicCandidate[] {
-  return candidates
+  const ranked = candidates
     .map((candidate) => {
       const scoreBreakdown = scoreCandidate(metadata, candidate, preferences);
       const score = weightedScore(scoreBreakdown, preferences);
@@ -43,6 +44,39 @@ export function rankBibliographicCandidates(
       };
     })
     .sort((left, right) => right.score - left.score);
+
+  // Only reorder the positions occupied by confirmed versions of the same paper.
+  // A pair-dependent sort comparator would be non-transitive for unrelated hits.
+  if (!candidates.some(candidate => candidate.source === "usenix") || preferences.weights.source === 0) return ranked;
+  const groups = new Map<string, number[]>();
+  for (const [index, candidate] of ranked.entries()) {
+    if (!candidate.authors.length) continue;
+    const authors = candidate.authors.map(author => paperTitleKey(author.replace(/^([^,]+),\s*(.+)$/, "$2 $1")));
+    const key = JSON.stringify([paperTitleKey(candidate.title), authors]);
+    const group = groups.get(key);
+    if (group) group.push(index);
+    else groups.set(key, [index]);
+  }
+  for (const indices of groups.values()) {
+    if (indices.length < 2 || !indices.some(index => ranked[index].source === "usenix")) continue;
+    const versions = indices.map(index => ranked[index]);
+    if (hasConflictingEditions(versions)) continue;
+    versions.sort((left, right) =>
+      right.scoreBreakdown.source - left.scoreBreakdown.source
+    );
+    indices.forEach((index, offset) => { ranked[index] = versions[offset]; });
+  }
+  return ranked;
+}
+
+function hasConflictingEditions(versions: BibliographicCandidate[]): boolean {
+  // An arXiv version can predate publication and carry its own repository DOI.
+  const published = versions.filter(paper => paper.source !== "arxiv"
+    && !/^10\.48550\/arxiv\./i.test(normalizeDoi(paper.doi ?? "")) && paper.venue !== "CoRR");
+  const dois = new Set(published.flatMap(paper => paper.doi ? [normalizeDoi(paper.doi)] : []));
+  const years = new Set(published.flatMap(paper => paper.year ? [paper.year] : []));
+  const pages = new Set(versions.map(paper => usenixPresentationUrl(paper.url)).filter(Boolean));
+  return dois.size > 1 || years.size > 1 || pages.size > 1;
 }
 
 export function scoreCandidate(
@@ -57,6 +91,10 @@ export function scoreCandidate(
     identifier: identifierSimilarity(metadata, candidate),
     source: sourceSimilarity(candidate.source, preferences.sourcePriority)
   };
+}
+
+export function paperTitleKey(title: string): string {
+  return bibtexDisplayText(title).normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}+#]+/gu, " ").trim();
 }
 
 export function textSimilarity(left: string, right: string): number {
@@ -98,6 +136,7 @@ export function yearSimilarity(left: number | undefined, right: number | undefin
 }
 
 export function identifierSimilarity(metadata: PdfMetadataCandidate, candidate: BibliographicCandidate): number {
+  if (candidate.url && usenixPresentationUrl(metadata.url) === candidate.url) return 1;
   if (metadata.doi && candidate.doi && normalizeDoi(metadata.doi) === normalizeDoi(candidate.doi)) {
     return 1;
   }
@@ -124,6 +163,7 @@ function weightedScore(scoreBreakdown: ScoreBreakdown, preferences: SearchPrefer
 }
 
 function bestMatchedQuery(metadata: PdfMetadataCandidate, candidate: BibliographicCandidate): SearchQueryKind {
+  if (candidate.url && usenixPresentationUrl(metadata.url) === candidate.url) return "url";
   if (metadata.doi && candidate.doi && normalizeDoi(metadata.doi) === normalizeDoi(candidate.doi)) {
     return "doi";
   }

@@ -35,6 +35,7 @@ let selectionState = {
 };
 
 const SOURCE_LABELS = {
+  usenix: "USENIX",
   dblp: "DBLP",
   arxiv: "arXiv",
   crossref: "Crossref",

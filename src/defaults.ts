@@ -1,6 +1,7 @@
 import type { PaperSource, SearchPreferences } from "./types.js";
 
 export const defaultSourcePriority: PaperSource[] = [
+  "usenix",
   "dblp",
   "arxiv",
   "crossref",

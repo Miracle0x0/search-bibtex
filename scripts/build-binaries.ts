@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -110,6 +110,7 @@ async function buildBinaries(targets: readonly string[]): Promise<void> {
     if (result.status !== 0) {
       failures.push(target);
     } else {
+      await copyFile(path.join(projectDir, "THIRD-PARTY.txt"), path.join(path.dirname(output), "THIRD-PARTY.txt"));
       outputs.push({ target, output });
     }
   }

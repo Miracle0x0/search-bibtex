@@ -39,6 +39,7 @@ import {
 
 export function createProgram(): Command {
   const program = new Command();
+  const sourcePriorityHelp = `Comma-separated source priority, e.g. ${defaultSearchPreferences.sourcePriority.join(",")}.`;
 
   program
     .name("search-bibtex")
@@ -83,7 +84,7 @@ export function createProgram(): Command {
       .option("-l, --limit <count>", "Maximum ranked BibTeX candidates to return.", parsePositiveInteger)
       .option(
         "--source-priority <sources>",
-        "Comma-separated source priority, e.g. dblp,arxiv,crossref,openalex,doi."
+        sourcePriorityHelp
       )
       .option(
         "--weights <weights>",
@@ -133,7 +134,7 @@ export function createProgram(): Command {
       .option("-l, --limit <count>", "Maximum ranked BibTeX candidates to return.", parsePositiveInteger)
       .option(
         "--source-priority <sources>",
-        "Comma-separated source priority, e.g. dblp,arxiv,crossref,openalex,doi."
+        sourcePriorityHelp
       )
       .option(
         "--weights <weights>",
@@ -213,7 +214,7 @@ export function createProgram(): Command {
       )
       .option(
         "--source-priority <sources>",
-        "Comma-separated source priority, e.g. dblp,arxiv,crossref,openalex,doi."
+        sourcePriorityHelp
       )
       .option(
         "--weights <weights>",
@@ -260,12 +261,12 @@ export function createProgram(): Command {
     program
       .command("search-title")
       .description("Search bibliographic sources from title strings instead of PDFs. Multiple titles in one input are split by ';' by default, and stdin is accepted when no title is passed.")
-      .argument("[titles...]", "Paper title string(s), or '-' to read from stdin.")
+      .argument("[titles...]", "Paper title(s) or USENIX presentation URL(s), or '-' to read from stdin.")
       .option("-c, --config <path>", "Path to a config.toml file.")
       .option("-l, --limit <count>", "Maximum ranked BibTeX candidates to return.", parsePositiveInteger)
       .option(
         "--source-priority <sources>",
-        "Comma-separated source priority, e.g. dblp,arxiv,crossref,openalex,doi."
+        sourcePriorityHelp
       )
       .option(
         "--weights <weights>",
@@ -274,6 +275,11 @@ export function createProgram(): Command {
       .option("--parallel", "Search sources in parallel.")
       .option("--no-parallel", "Search sources serially.")
       .option("-t, --timeout <seconds>", "Maximum search stage duration in seconds.", parsePositiveInteger)
+      .option("--venue <name>", "Conference name for USENIX schedule lookup with --year.")
+      .option("--year <year>", "Four-digit conference year for title search.", value => {
+        if (!/^\d{4}$/.test(value)) throw new Error("Conference year must have four digits.");
+        return Number(value);
+      })
       .option("-d, --delimiter <delimiter>", "Delimiter for multiple title strings in one input. Default: ';'.", ";")
   )
     .action(async (titles: string[] | undefined, options: TitleSearchCommandOptions) => {
@@ -285,8 +291,13 @@ export function createProgram(): Command {
         throw new Error("Provide at least one title string or pipe title text on stdin.");
       }
 
+      const titleMetadata = (title: string, filePath?: string) => ({
+        ...buildTitleMetadataCandidate(title, filePath),
+        venue: options.venue,
+        year: options.year
+      });
       if (titleInputs.length === 1) {
-        const response = await searchBibtex(buildTitleMetadataCandidate(titleInputs[0]), {
+        const response = await searchBibtex(titleMetadata(titleInputs[0]), {
           parallel: options.parallel ?? config.search.parallel,
           timeoutMs: (options.timeout ?? config.search.timeoutSeconds) * 1000,
           preferences: buildSearchPreferences(options, config),
@@ -313,7 +324,7 @@ export function createProgram(): Command {
 
       const session = createSearchSession({ credentials });
       const runTitleSearch: TitleSearchRunner = async (title, index) => {
-        return await searchBibtex(buildTitleMetadataCandidate(title, `stdin:title:${index + 1}`), {
+        return await searchBibtex(titleMetadata(title, `stdin:title:${index + 1}`), {
           parallel: options.parallel ?? config.search.parallel,
           timeoutMs: (options.timeout ?? config.search.timeoutSeconds) * 1000,
           preferences: buildSearchPreferences(options, config),
@@ -448,6 +459,8 @@ interface UpdateBibtexCommandOptions extends SearchExecutionOptions {
 }
 
 interface TitleSearchCommandOptions extends SearchExecutionOptions {
+  venue?: string;
+  year?: number;
   delimiter: string;
 }
 

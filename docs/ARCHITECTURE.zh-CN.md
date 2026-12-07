@@ -34,11 +34,12 @@ pdf.ts / metadata.ts / bibtex-file.ts    zotero-plugin/src/search.ts
 | `pdf.ts` | 读取本地 PDF 文件，提取前若干页的文本快照。 |
 | `metadata.ts` / `queries.ts` | 从 PDF 快照抽取元数据，并根据 DOI、arXiv 编号、标题和作者生成标准化检索查询。 |
 | `http.ts` | 封装 JSON/文本请求，提供 `SearchSession` 按域名并发与频率限制、遵循 `Retry-After` 的瞬时 429/503 重试、最多 20 跳的手动重定向检查（当调用方传入的 `fetcher` 能返回可读的 3xx 响应——如 Node.js `fetch` 与 Zotero 宿主桥——可在跳转前检查目标域名冷却并按协议、主机、端口完整源清理凭证；若库调用方传入返回 `opaqueredirect` 的普通浏览器 `fetch`，带敏感凭证请求会被直接拒绝，无敏感凭证请求则在剥离源限定头后交给浏览器自动跳转，此时无法在到达目标前执行冷却检查）、会话级熔断（人机挑战、OpenAlex 每日额度耗尽、无 Key 的 Semantic Scholar 429）、BibTeX 去重缓存及分类错误。 |
+| `usenix.ts` | 从论文链接、指定会议议程或 DBLP 的电子版链接定位 USENIX 论文，用论文页的官方 BibTeX 填充结果。 |
 | `source.ts` | 定义内置来源和自定义来源共同遵循的检索接口。 |
 | `custom-source.ts` | 实现声明式 `http-json` 自定义来源，包括 JSON 路径解析与可配置的 BibTeX 获取策略。 |
 | `search.ts` | 编排并行或串行多源检索（含 DBLP 遇到验证页时自动回退官方 `sparql.dblp.org`、OpenAlex 优先走 0 消耗 DOI 单实体查询）、归一化记录、排序候选，并分批抓取 BibTeX 与降级生成。 |
 | `ranking.ts` | 按标题、作者、年份、标识符和来源优先级计算综合得分。 |
-| `bibtex.ts` | 从 DBLP/DOI 获取并校验 BibTeX，或基于结构化记录生成 BibTeX。 |
+| `bibtex.ts` | 从 USENIX、DBLP 或 DOI 获取并校验 BibTeX，或基于结构化记录生成 BibTeX。 |
 | `bibtex-file.ts` | 解析现有 `.bib` 文件、检索更新候选，并在保留原 citation key 的前提下重写条目。 |
 | `selection.ts` | 管理终端 TTY 交互会话、调度界面重绘，并在退出时恢复终端状态。 |
 | `selection-state.ts` / `selection-view.ts` | 将按键映射为导航与过滤状态，并按当前终端尺寸渲染列表与 BibTeX 预览。 |
@@ -48,9 +49,10 @@ pdf.ts / metadata.ts / bibtex-file.ts    zotero-plugin/src/search.ts
 
 ## 搜索来源
 
-内置来源列表（前五项为默认启用的 `sourcePriority`，`semantic-scholar` 可在配置 API Key 后启用）：
+内置来源列表（前六项为默认启用的 `sourcePriority`，`semantic-scholar` 可在配置 API Key 后启用）：
 
 ```text
+usenix
 dblp
 arxiv
 crossref
@@ -59,15 +61,15 @@ doi
 semantic-scholar
 ```
 
-每个内置来源都执行真实网络请求与响应解析。外部接口异常会被 `searchBibtex()` 统一捕获并写入 `sourceErrors`。如果最终没有任何候选结果且存在源错误，CLI 会以非零状态退出。
+DOI 来源直接从输入创建候选，在获取 BibTeX 时请求 DOI 服务。外部接口异常会被 `searchBibtex()` 统一捕获并写入 `sourceErrors`。如果最终没有任何候选结果且存在源错误，CLI 会以非零状态退出。
 
 新增一个内置来源时，需要同步修改以下位置：
 
 1. `src/types.ts` 中的 `builtinPaperSources`（配置校验与 Zotero 完整来源列表会自动引用该列表），以及按需更新 `src/defaults.ts` 中的 `defaultSourcePriority`（决定是否默认启用）。
 2. `src/config.ts` 中的 `defaultConfigToml` 模板。
 3. `src/search.ts` 中的查询、归一化与来源注册逻辑。
-4. 如有专用 BibTeX 接口，补充 `src/bibtex.ts` 中的抓取逻辑。
-5. `zotero-plugin/addon/content/preferences.mjs` 中的来源显示名称，以及对应的单元测试和宿主测试。
+4. 通过来源的 `fetchBibtex` 方法接入专用 BibTeX 获取逻辑。
+5. `zotero-plugin/addon/content/preferences.mjs` / `selector.mjs` 中的来源显示名称，以及对应的单元测试和宿主测试。
 6. `README.md`、`docs/CONFIGURATION*.md`、`docs/ARCHITECTURE*.md` 和 `SKILL.md` 中的来源文档。
 
 自定义来源无需改动源码，直接通过 `config.toml` 的 `[[sources]]` 声明即可。
@@ -76,7 +78,7 @@ semantic-scholar
 
 排序入口为 `rankBibliographicCandidates(metadata, candidates, preferences)`。总分和分项得分分别写入 `SearchResult.score` 和 `SearchResult.scoreBreakdown`，方便 JSON 调用方和交互界面解释排序依据。
 
-`SearchPreferences.sourcePriority` 既决定本次查询哪些来源，也决定各来源的排位得分（排在越前面得分越高，串行模式下也会优先发起查询）。`SearchPreferences.weights` 控制各维度权重。
+`SearchPreferences.sourcePriority` 既决定本次查询哪些来源，也决定各来源的排位得分（排在越前面得分越高，串行模式下也会优先发起查询）。`SearchPreferences.weights` 控制各维度权重。来源权重为正时，同题且作者名单一致的多个版本中，如含 USENIX，按来源优先级排列。正式出版 DOI、出版年份或 USENIX 论文页 URL 有冲突时，按加权总分排列。
 
 ## CLI 边界
 

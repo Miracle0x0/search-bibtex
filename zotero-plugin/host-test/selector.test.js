@@ -80,6 +80,7 @@ describe("Search BibTeX in Zotero", () => {
   const capturedRequests = [];
   let main, item, clipboard, dialog, ready, sourcesUnavailable, mockedBridge, origHostFetch, useRealHostFetch;
   let crossrefItems, openalexWorks, arxivXml, dblpResponse, dblpSparqlResponse;
+  const usenixUrl = "https://www.usenix.org/conference/osdi26/presentation/holmes";
   const doiEntries = new Map();
   const dblpEntries = new Map();
   const mockFetch = async (input, init) => {
@@ -93,6 +94,17 @@ describe("Search BibTeX in Zotero", () => {
     });
     if (sourcesUnavailable) return new Response("", { status: 503 });
     switch (host) {
+      case "www.usenix.org":
+        if (parsedUrl.href !== usenixUrl) throw Error(`Unexpected USENIX URL: ${parsedUrl.href}`);
+        return new Response([
+          '<div class="bibtex-text-entry">@inproceedings {318595,',
+          'title = {Rethinking Process Snapshots for {Near-Warm} Serverless Cold Starts},',
+          'author = {Ben Holmes and Baltasar Dinis and Lana Honcharuk and Adam Belay and Joshua Fried},',
+          'booktitle = {20th USENIX Symposium on Operating Systems Design and Implementation (OSDI 26)},',
+          'year = {2026}, isbn = {978-1-939133-55-7}, pages = {2007--2025},',
+          `url = {${usenixUrl}}, publisher = {USENIX Association}, month = jul`,
+          '}</div>'
+        ].join("<br>"), { headers: { "Content-Type": "text/html" } });
       case "export.arxiv.org":
         if (arxivXml) return new Response(arxivXml, { status: 200, headers: { "Content-Type": "application/xml" } });
         return new Response("", { status: 429, headers: { "Retry-After": "60" } });
@@ -194,6 +206,25 @@ describe("Search BibTeX in Zotero", () => {
     Zotero.Prefs.clear(pref, true);
     if (dialog && !dialog.closed) await closeWindow(dialog);
     await item.eraseTx();
+  });
+
+  it("updates a Zotero item from the official USENIX BibTeX at its URL", async () => {
+    item.setField("url", usenixUrl);
+    await item.saveTx();
+    Zotero.Prefs.set(pref, JSON.stringify({ sourcePriority: ["usenix"] }), true);
+    await openSearchMenu();
+    const doc = dialog.document;
+    await waitForUpdateReady(doc);
+    expect(candidateOptions(doc)[0].textContent).toContain("USENIX");
+    expect(doc.getElementById("bibtex").value).toContain("{Near-Warm}");
+    await clickAndWaitUpdateStatus(doc, doc.getElementById("apply-update"), "search-bibtex-update-ready");
+    expect(doc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-applied");
+    const updated = await Zotero.Items.getAsync(item.id);
+    expect(Zotero.ItemTypes.getName(updated.itemTypeID)).toBe("conferencePaper");
+    expect(updated.getField("pages")).toBe("2007–2025");
+    expect(updated.getField("ISBN")).toBe("978-1-939133-55-7");
+    expect(updated.getCreatorsJSON().length).toBe(5);
+    expect(capturedRequests.map(request => request.url)).toEqual([usenixUrl]);
   });
 
   it("renders an opaque selector and selects, copies and closes by mouse", async () => {
@@ -342,8 +373,8 @@ describe("Search BibTeX in Zotero", () => {
     try {
       expect(form.querySelectorAll("fieldset legend").length).toBe(4);
       const checkboxes = [...form.querySelectorAll("li input")];
-      expect(checkboxes.length).toBe(6);
-      expect(checkboxes.filter(box => box.checked).length).toBe(5);
+      expect(checkboxes.length).toBe(7);
+      expect(checkboxes.filter(box => box.checked).length).toBe(6);
       for (const field of [form.elements.limit, form.elements.timeout]) {
         const initial = field.value;
         field.value = "0";
@@ -478,7 +509,7 @@ describe("Search BibTeX in Zotero", () => {
       expect(Zotero.Prefs.get(pref, true)).toBe("{");
       form.elements.defaults.click();
       expect(form.querySelector('[role="status"]').dataset.tone).toBe("success");
-      expect(form.querySelectorAll("li input:checked").length).toBe(5);
+      expect(form.querySelectorAll("li input:checked").length).toBe(6);
       expect(Zotero.Prefs.get(pref, true)).toBeUndefined();
     } finally {
       await closeWindow(win);

@@ -7,6 +7,13 @@ import { KEEP_CURRENT_SELECTION_SOURCE, parseBibtexDocument, refineBibtexDocumen
 import type { SearchResult } from "../src/types.js";
 
 describe("BibTeX parsing", () => {
+  it("preserves entries after a comment with an unmatched literal parenthesis", () => {
+    const text = "@comment{Pending (editorial}\n@misc{kept,title={A Paper}}";
+    const entries = parseBibtexDocument(text).flatMap(segment => segment.entry ? [segment.entry] : []);
+    expect(entries.map(entry => entry.entryType)).toEqual(["comment", "misc"]);
+    expect(entries[1].citationKey).toBe("kept");
+  });
+
   it("extracts titles and citation keys from the sample BibTeX format", async () => {
     const text = await readFile(new URL("./bibtex/acl_test.bib", import.meta.url), "utf8");
     const entries = parseBibtexDocument(text).flatMap((segment) => (segment.kind === "entry" && segment.entry ? [segment.entry] : []));

@@ -3,8 +3,9 @@ import path from "node:path";
 
 import { createSearchSession, type FetchLike, type SearchSession } from "./http.js";
 import type { CustomSourceConfig } from "./config.js";
+import { bibtexDisplayText, findFirstEntryEnd, findTopLevelComma, parseBibtexFieldPairs } from "./bibtex-syntax.js";
 import { formatBibtexText } from "./bibtex.js";
-import { extractArxivId, extractDoi, normalizeWhitespace } from "./metadata.js";
+import { extractArxivId, extractDoi, normalizeWhitespace, usenixPresentationUrl } from "./metadata.js";
 import { searchBibtex, type SearchPreferenceInput, type SearchProgressEvent } from "./search.js";
 import type {
   PdfMetadataCandidate,
@@ -146,8 +147,8 @@ export async function refineBibtexDocument(
       throw new Error(`BibTeX entry ${entryIndex + 1} is missing a citation key.`);
     }
 
-    const metadata = buildBibtexMetadataCandidate(segment.entry, `${basePath}#${citationKey}`, entryIndex);
-    const title = metadata.title;
+    const metadata = buildBibtexMetadataCandidate(segment.entry, `${basePath}#${citationKey}`);
+    const title = metadata.title ?? metadata.url;
     if (!title) {
       throw new Error(`BibTeX entry ${citationKey} is missing a title.`);
     }
@@ -319,7 +320,7 @@ export function parseBibtexEntry(raw: string): ParsedBibtexEntry | undefined {
   const head = separatorIndex === -1 ? body.trim() : body.slice(0, separatorIndex).trim();
   const fieldText = separatorIndex === -1 ? "" : body.slice(separatorIndex + 1);
   const citationKey = head || undefined;
-  const fields = parseBibtexFields(fieldText);
+  const fields = Object.fromEntries(parseBibtexFieldPairs(fieldText));
   const title = extractFieldValue(fields.title);
   const authors = parseAuthorField(fields.author);
   const year = parseYearField(fields.year);
@@ -341,12 +342,8 @@ export function parseBibtexEntry(raw: string): ParsedBibtexEntry | undefined {
 
 function buildBibtexMetadataCandidate(
   entry: ParsedBibtexEntry,
-  filePath: string,
-  entryIndex: number
+  filePath: string
 ): PdfMetadataCandidate {
-  if (!entry.title) {
-    throw new Error(`BibTeX entry ${entry.citationKey ?? entryIndex + 1} is missing a title.`);
-  }
 
   const textSample = normalizeWhitespace(
     [
@@ -362,206 +359,15 @@ function buildBibtexMetadataCandidate(
   return {
     filePath,
     pageCount: 0,
-    title: entry.title,
+    title: entry.title && bibtexDisplayText(entry.title),
+    url: usenixPresentationUrl(extractFieldValue(entry.fields.url)),
+    venue: extractFieldValue(entry.fields.booktitle),
     authors: entry.authors,
     year: entry.year,
     doi: entry.doi,
     arxivId: entry.arxivId,
     textSample
   };
-}
-
-function parseBibtexFields(text: string): Record<string, string> {
-  const fields: Record<string, string> = {};
-  for (const segment of splitTopLevelSegments(text)) {
-    const equalsIndex = findTopLevelEquals(segment);
-    if (equalsIndex === -1) {
-      continue;
-    }
-
-    const name = segment.slice(0, equalsIndex).trim().toLowerCase();
-    const value = segment.slice(equalsIndex + 1).trim();
-    if (!name || !value) {
-      continue;
-    }
-
-    fields[name] = value;
-  }
-  return fields;
-}
-
-function splitTopLevelSegments(text: string): string[] {
-  const segments: string[] = [];
-  let current = "";
-  let braceDepth = 0;
-  let parenDepth = 0;
-  let inQuote = false;
-  let escaped = false;
-
-  for (const char of text) {
-    if (inQuote) {
-      current += char;
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (char === "\\") {
-        escaped = true;
-      } else if (char === '"') {
-        inQuote = false;
-      }
-      continue;
-    }
-
-    if (char === '"') {
-      inQuote = true;
-      current += char;
-      continue;
-    }
-
-    if (char === "{") {
-      braceDepth += 1;
-      current += char;
-      continue;
-    }
-    if (char === "}") {
-      braceDepth = Math.max(0, braceDepth - 1);
-      current += char;
-      continue;
-    }
-    if (char === "(") {
-      parenDepth += 1;
-      current += char;
-      continue;
-    }
-    if (char === ")") {
-      parenDepth = Math.max(0, parenDepth - 1);
-      current += char;
-      continue;
-    }
-
-    if (char === "," && braceDepth === 0 && parenDepth === 0) {
-      const trimmed = current.trim();
-      if (trimmed) {
-        segments.push(trimmed);
-      }
-      current = "";
-      continue;
-    }
-
-    current += char;
-  }
-
-  const trimmed = current.trim();
-  if (trimmed) {
-    segments.push(trimmed);
-  }
-
-  return segments;
-}
-
-function findTopLevelEquals(text: string): number {
-  let braceDepth = 0;
-  let parenDepth = 0;
-  let inQuote = false;
-  let escaped = false;
-
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index];
-    if (inQuote) {
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (char === "\\") {
-        escaped = true;
-        continue;
-      }
-      if (char === '"') {
-        inQuote = false;
-      }
-      continue;
-    }
-
-    if (char === '"') {
-      inQuote = true;
-      continue;
-    }
-    if (char === "{") {
-      braceDepth += 1;
-      continue;
-    }
-    if (char === "}") {
-      braceDepth = Math.max(0, braceDepth - 1);
-      continue;
-    }
-    if (char === "(") {
-      parenDepth += 1;
-      continue;
-    }
-    if (char === ")") {
-      parenDepth = Math.max(0, parenDepth - 1);
-      continue;
-    }
-
-    if (char === "=" && braceDepth === 0 && parenDepth === 0) {
-      return index;
-    }
-  }
-
-  return -1;
-}
-
-function findTopLevelComma(text: string): number {
-  let braceDepth = 0;
-  let parenDepth = 0;
-  let inQuote = false;
-  let escaped = false;
-
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index];
-    if (inQuote) {
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (char === "\\") {
-        escaped = true;
-        continue;
-      }
-      if (char === '"') {
-        inQuote = false;
-      }
-      continue;
-    }
-
-    if (char === '"') {
-      inQuote = true;
-      continue;
-    }
-    if (char === "{") {
-      braceDepth += 1;
-      continue;
-    }
-    if (char === "}") {
-      braceDepth = Math.max(0, braceDepth - 1);
-      continue;
-    }
-    if (char === "(") {
-      parenDepth += 1;
-      continue;
-    }
-    if (char === ")") {
-      parenDepth = Math.max(0, parenDepth - 1);
-      continue;
-    }
-
-    if (char === "," && braceDepth === 0 && parenDepth === 0) {
-      return index;
-    }
-  }
-
-  return -1;
 }
 
 function findNextEntryStart(text: string, fromIndex: number): number {
@@ -583,47 +389,7 @@ function findEntryEnd(text: string, startIndex: number): number {
     return -1;
   }
 
-  const openDelimiter = header[2];
-  const closeDelimiter = openDelimiter === "{" ? "}" : ")";
-  let depth = 1;
-  let inQuote = false;
-  let escaped = false;
-
-  for (let index = startIndex + header[0].length; index < text.length; index += 1) {
-    const char = text[index];
-
-    if (inQuote) {
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-      if (char === "\\") {
-        escaped = true;
-        continue;
-      }
-      if (char === '"') {
-        inQuote = false;
-      }
-      continue;
-    }
-
-    if (char === '"') {
-      inQuote = true;
-      continue;
-    }
-    if (char === openDelimiter) {
-      depth += 1;
-      continue;
-    }
-    if (char === closeDelimiter) {
-      depth -= 1;
-      if (depth === 0) {
-        return index;
-      }
-    }
-  }
-
-  return -1;
+  return findFirstEntryEnd(text, startIndex + header[0].length, header[2]);
 }
 
 function extractFieldValue(value: string | undefined): string | undefined {

@@ -24,6 +24,11 @@ export function extractArxivId(value: string): string | undefined {
   return `${match[1]}${match[2] ?? ""}`;
 }
 
+export function usenixPresentationUrl(value?: string): string | undefined {
+  const match = value?.trim().match(/^https?:\/\/(?:www\.)?usenix\.org(\/conference\/[a-z0-9-]+\/(?:[a-z0-9-]+\/)*presentation\/[a-z0-9_-]+)\/?(?:[?#].*)?$/i);
+  return match && match[1] ? `https://www.usenix.org${match[1]}` : undefined;
+}
+
 export function generateSearchQueries(candidate: PdfMetadataCandidate): SearchQueryCandidate[] {
   const queries: SearchQueryCandidate[] = [];
 
@@ -52,6 +57,10 @@ export function generateSearchQueries(candidate: PdfMetadataCandidate): SearchQu
     }
   }
 
+  const url = usenixPresentationUrl(candidate.url);
+  if (url) {
+    queries.push({ kind: "url", value: url, confidence: 1 });
+  }
   if (queries.length === 0) {
     throw new Error(`No usable metadata query could be generated for ${candidate.filePath}`);
   }
@@ -61,10 +70,12 @@ export function generateSearchQueries(candidate: PdfMetadataCandidate): SearchQu
 
 export function buildTitleMetadataCandidate(title: string, filePath = "stdin:title"): PdfMetadataCandidate {
   const normalizedTitle = normalizeWhitespace(title);
+  const url = usenixPresentationUrl(normalizedTitle);
   return {
     filePath,
     pageCount: 0,
-    title: normalizedTitle || undefined,
+    title: url ? undefined : normalizedTitle || undefined,
+    ...(url && { url }),
     authors: [],
     textSample: normalizedTitle
   };

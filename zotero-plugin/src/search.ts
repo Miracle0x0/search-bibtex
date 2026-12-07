@@ -1,6 +1,6 @@
 import { formatBibtexText, normalizeDoi } from "../../src/bibtex.js";
 import { createSearchSession, fetchJson, fetchText } from "../../src/http.js";
-import { buildTitleMetadataCandidate, extractArxivId, normalizeWhitespace } from "../../src/queries.js";
+import { buildTitleMetadataCandidate, extractArxivId, normalizeWhitespace, usenixPresentationUrl } from "../../src/queries.js";
 import { searchBibtex } from "../../src/search.js";
 import type { PdfMetadataCandidate, SourceCredentials } from "../../src/types.js";
 
@@ -28,6 +28,8 @@ export function itemMetadata(item: ZoteroItem): PdfMetadataCandidate {
   return {
     ...buildTitleMetadataCandidate(title, `zotero:item:${item.key}`),
     authors,
+    url: usenixPresentationUrl(url),
+    venue: item.getField("conferenceName") || item.getField("proceedingsTitle") || undefined,
     doi,
     arxivId: extractArxivId(arxivField ?? "") ?? extractArxivId(arxivURL ?? "") ?? extractArxivId(archiveID),
     year: /^\d{4}$/.test(year) ? Number(year) : undefined
