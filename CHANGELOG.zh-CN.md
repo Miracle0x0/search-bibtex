@@ -1,5 +1,10 @@
 # 变更记录
 
+## 0.1.4
+
+- Zotero 根据选中的 PDF 附件检索 USENIX 官方 BibTeX。独立 PDF 支持检索和复制 BibTeX。
+- Zotero 检索窗口支持按标题、DOI 或 arXiv 编号自定义查询，可调整面板大小，并支持高亮字段差异和批量勾选。
+
 ## 0.1.3
 
 - CLI 和 Zotero 插件可通过受支持的 USENIX 官方 PDF 链接和已迁移的旧论文集获取出版方 BibTeX。按标题检索时，可用官网研讨会议程 URL 或会议名和年份限定范围。

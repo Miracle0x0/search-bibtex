@@ -188,25 +188,43 @@ jobs:
           expected_version="${RELEASE_TAG#v}"
           node -e '
             const fs = require("node:fs");
+            const { createHash } = require("node:crypto");
             const expected = process.argv[1];
-            const manifest = JSON.parse(fs.readFileSync("zotero-plugin/.scaffold/build/addon/manifest.json", "utf8"));
+            const build = "zotero-plugin/.scaffold/build";
+            const manifest = JSON.parse(fs.readFileSync(`${build}/addon/manifest.json`, "utf8"));
             if (manifest.version !== expected) {
-              console.error(`Manifest version mismatch: expected ${expected}, got ${manifest.version}`);
-              process.exit(1);
+              throw new Error(`Manifest version mismatch: expected ${expected}, got ${manifest.version}`);
+            }
+            if (!expected.includes("-")) {
+              const releaseBase = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/releases/download`;
+              const plugin = manifest.applications.zotero;
+              const feed = JSON.parse(fs.readFileSync(`${build}/update.json`, "utf8"));
+              const update = feed.addons[plugin.id]?.updates.find(entry => entry.version === expected);
+              const hash = createHash("sha512").update(fs.readFileSync(`${build}/search-bibtex.xpi`)).digest("hex");
+              if (plugin.update_url !== `${releaseBase}/release/update.json`
+                || update?.update_link !== `${releaseBase}/${process.env.RELEASE_TAG}/search-bibtex.xpi`
+                || update.update_hash !== `sha512:${hash}`) {
+                throw new Error(`Zotero update manifest does not match the XPI for ${expected}`);
+              }
             }
             console.log(`Verified XPI manifest version ${manifest.version}`);
           ' "$expected_version"
 
-      - name: Upload Zotero XPI artifact
+      - name: Upload Zotero build artifacts
         uses: actions/upload-artifact@v7
         with:
           name: search-bibtex-xpi-${{ env.RELEASE_TAG }}
-          path: zotero-plugin/.scaffold/build/search-bibtex.xpi
+          path: |
+            zotero-plugin/.scaffold/build/search-bibtex.xpi
+            zotero-plugin/.scaffold/build/update.json
           if-no-files-found: error
 
   publish:
     name: publish release
     runs-on: ubuntu-latest
+    concurrency:
+      group: publish-release-assets
+      queue: max
     permissions:
       contents: write
     needs:
@@ -227,15 +245,16 @@ jobs:
           name: search-bibtex-cli-${{ env.RELEASE_TAG }}
           path: release-artifacts
 
-      - name: Download Zotero XPI artifact
+      - name: Download Zotero build artifacts
         uses: actions/download-artifact@v8
         with:
           name: search-bibtex-xpi-${{ env.RELEASE_TAG }}
-          path: release-artifacts
+          path: zotero-artifacts
 
       - name: Generate checksums
         run: |
           set -euo pipefail
+          mv zotero-artifacts/search-bibtex.xpi release-artifacts/
           cd release-artifacts
           sha256sum search-bibtex-*.tar.gz search-bibtex.xpi > SHA256SUMS.txt
           ls -lh
@@ -279,4 +298,30 @@ jobs:
               --title "$tag" \
               --generate-notes \
               "$release_flag"
+          fi
+
+      - name: Publish Zotero update manifest
+        if: ${{ !contains(env.RELEASE_TAG, '-') }}
+        run: |
+          set -euo pipefail
+
+          manifest="zotero-artifacts/update.json"
+          version="${RELEASE_TAG#v}"
+          if assets="$(gh release view release --json assets --jq '.assets[].name')"; then
+            if grep -Fxq 'update.json' <<< "$assets"; then
+              current_versions="$(gh release download release --pattern update.json --output - \
+                | jq -er '.addons[].updates[].version')"
+              newest="$(printf '%s\n' "$current_versions" "$version" | sort -V | tail -n 1)"
+              if [[ "$newest" != "$version" ]]; then
+                echo "Zotero update manifest already advertises $newest. Skipping $version."
+                exit 0
+              fi
+            fi
+            gh release upload release "$manifest" --clobber
+          else
+            gh release create release "$manifest" \
+              --target "$(git rev-parse HEAD)" \
+              --title 'Zotero Update Manifest' \
+              --notes 'Stable update manifest for the Search BibTeX Zotero plugin.' \
+              --prerelease --latest=false
           fi

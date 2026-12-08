@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.4
+
+- Zotero retrieves official USENIX BibTeX using the selected PDF attachment. Standalone PDFs support searching and copying BibTeX.
+- The Zotero selector supports custom title, DOI, and arXiv queries, resizable panels, and highlighted field changes with bulk selection.
+
 ## 0.1.3
 
 - The CLI and Zotero plugin can retrieve publisher BibTeX from supported USENIX PDF links and migrated proceedings. Title searches can use an official workshop program URL or a venue and year.

@@ -2,6 +2,8 @@
 
 When a push to `main` changes the root `package.json` version, GitHub Actions verifies the CLI and Zotero plugin versions and builds the release assets. After the builds pass, it creates an annotated `v<version>` tag at the pushed commit and publishes the CLI archives, `search-bibtex.xpi`, and `SHA256SUMS.txt` to the corresponding GitHub Release. When first enabled, the workflow also publishes the current version if it has no tag.
 
+After publishing a stable XPI, the workflow publishes the `update.json` from the same build to the dedicated `release` prerelease. Zotero uses this public manifest to find the versioned XPI. The workflow keeps the manifest on the newest stable version when older releases are rebuilt.
+
 ## Pre-Release Verification
 
 Run the full check suite before cutting a release:

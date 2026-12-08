@@ -2,6 +2,8 @@
 
 推送到 `main` 时，如果根目录 `package.json` 的 `version` 发生变化，GitHub Actions 会校验 CLI 和 Zotero 插件的版本并构建发布产物。构建成功后，工作流会在本次推送的提交上创建附注标签 `v<version>`，将各平台的 CLI 压缩包、`search-bibtex.xpi` 和 `SHA256SUMS.txt` 发布到对应的 GitHub Release。工作流首次启用时也会发布当前尚未打标签的版本。
 
+稳定版 XPI 发布后，工作流会把同一次构建生成的 `update.json` 上传到专用的 `release` 预发布。Zotero 通过这份公开清单找到对应版本的 XPI。重新构建旧版本时，更新清单会继续指向最新的稳定版。
+
 ## 发布前校验
 
 发布前先跑完完整检查：
