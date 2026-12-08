@@ -14,12 +14,13 @@ export default {
     define: { version: "{{version}}" },
     fluent: { prefixFluentMessages: false, prefixLocaleFiles: false, dts: false },
     esbuildOptions: [{
-      entryPoints: ["src/search.ts", "src/settings.ts", "src/update.ts"],
+      entryPoints: ["src/search.ts", "src/settings.ts", "src/update.ts", "src/diff-parts.ts"],
       outdir: `${dist}/addon/content`,
       outExtension: { ".js": ".mjs" },
       bundle: true,
       format: "esm",
       platform: "browser",
+      // The Zotero 8.0 release runs on Firefox 140 ESR.
       target: "firefox140"
     }],
     hooks: {

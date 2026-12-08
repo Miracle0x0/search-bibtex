@@ -1,8 +1,8 @@
 <linkset>
   <html:link rel="localization" href="search-bibtex.ftl"/>
 </linkset>
-<html:form id="search-bibtex-settings"
-  onload="event.waitUntil(import('chrome://search-bibtex/content/preferences.mjs').then(module => module.initSettings(this, Zotero.Prefs)))">
+<html:form id="search-bibtex-settings" novalidate="novalidate"
+  onload="event.waitUntil(import('chrome://search-bibtex/content/preferences.mjs').then(module => module.initSettings(this, Zotero.Prefs, Zotero.SearchBibtexHostBridge.openExternalUrl)))">
   <html:fieldset class="search-bibtex-card">
     <html:legend data-l10n-id="search-bibtex-sources"/>
     <html:p class="search-bibtex-help" data-l10n-id="search-bibtex-source-help"/>
@@ -32,9 +32,9 @@
     <html:legend data-l10n-id="search-bibtex-search-behavior"/>
     <html:div class="search-bibtex-grid">
       <html:label for="search-bibtex-limit" data-l10n-id="search-bibtex-limit"/>
-      <html:input id="search-bibtex-limit" name="limit" type="number" min="1" step="1" required="required"/>
+      <html:input id="search-bibtex-limit" name="limit" type="number" min="1" max="50" step="1" required="required"/>
       <html:label for="search-bibtex-timeout" data-l10n-id="search-bibtex-timeout"/>
-      <html:input id="search-bibtex-timeout" name="timeout" type="number" min="1" step="1" required="required"/>
+      <html:input id="search-bibtex-timeout" name="timeout" type="number" min="1" max="300" step="1" required="required"/>
     </html:div>
     <html:p class="search-bibtex-check-row">
       <html:label>
@@ -42,9 +42,11 @@
         <html:span data-l10n-id="search-bibtex-parallel"/>
       </html:label>
     </html:p>
+    <html:p class="search-bibtex-help" data-l10n-id="search-bibtex-parallel-help"/>
   </html:fieldset>
   <html:fieldset class="search-bibtex-card">
     <html:legend data-l10n-id="search-bibtex-update-settings"/>
+    <html:p class="search-bibtex-help" data-l10n-id="search-bibtex-update-settings-help"/>
     <html:p class="search-bibtex-select-row">
       <html:label for="search-bibtex-update-mode" data-l10n-id="search-bibtex-update-mode-label"/>
       <html:select id="search-bibtex-update-mode" name="updateMode">
@@ -66,8 +68,13 @@
     </html:p>
   </html:fieldset>
   <html:div class="search-bibtex-actions">
-    <html:button type="submit" class="primary" data-l10n-id="search-bibtex-save"/>
+    <html:button type="submit" disabled="disabled" data-l10n-id="search-bibtex-save"/>
     <html:button type="button" name="defaults" data-l10n-id="search-bibtex-reset"/>
     <html:p id="search-bibtex-settings-status" role="status"/>
+    <html:div id="search-bibtex-reset-confirmation" hidden="hidden">
+      <html:p id="search-bibtex-reset-message" role="alert" data-l10n-id="search-bibtex-reset-confirmation"/>
+      <html:button type="button" name="confirmDefaults" aria-describedby="search-bibtex-reset-message" data-l10n-id="search-bibtex-reset-confirm"/>
+      <html:button type="button" name="cancelDefaults" data-l10n-id="search-bibtex-reset-cancel"/>
+    </html:div>
   </html:div>
 </html:form>

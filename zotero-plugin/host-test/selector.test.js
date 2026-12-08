@@ -62,13 +62,13 @@ async function clickAndWaitUpdateStatus(doc, button, pendingId) {
   const statusEl = doc.getElementById("update-status");
   const done = new Promise(resolve => {
     const observer = new win.MutationObserver(() => {
-      if (!button.disabled || statusEl.dataset.l10nId !== pendingId) {
+      if (button.getAttribute("aria-busy") === "false" && statusEl.dataset.l10nId !== pendingId) {
         observer.disconnect();
         resolve();
       }
     });
     observer.observe(statusEl, { attributes: true, attributeFilter: ["data-l10n-id", "data-l10n-args"] });
-    observer.observe(button, { attributes: true, attributeFilter: ["disabled"] });
+    observer.observe(button, { attributes: true, attributeFilter: ["aria-busy"] });
   });
   clickAtCenter(win, button);
   await done;
@@ -218,11 +218,13 @@ describe("Search BibTeX in Zotero", () => {
       pdf.setField("url", "https://www.usenix.org/system/files/osdi26-holmes.pdf");
       await pdf.saveTx();
       expect(item.getField("url")).toBe("");
-      await main.ZoteroPane.selectItem(item.id);
+      await main.ZoteroPane.selectItem(pdf.id);
       Zotero.Prefs.set(pref, JSON.stringify({ sourcePriority: ["usenix"] }), true);
       await openSearchMenu();
       const doc = dialog.document;
-      expect(doc.getElementById("issues").textContent).toBe("");
+      expect(doc.getElementById("issues").hidden).toBe(true);
+      expect(doc.getElementById("search-basis").dataset.l10nId).toBe("search-bibtex-basis-pdf");
+      expect(doc.querySelector('.badge-source[data-source="usenix"]')).toBeTruthy();
       expect(candidateOptions(doc).length).toBe(1);
       expect(doc.getElementById("bibtex").value).toContain("@inproceedings{318595");
       await waitForUpdateReady(doc);
@@ -242,8 +244,9 @@ describe("Search BibTeX in Zotero", () => {
     item.setField("url", usenixUrl);
     await item.saveTx();
     Zotero.Prefs.set(pref, JSON.stringify({ sourcePriority: ["usenix"] }), true);
-    await openSearchMenu();
+    const menuWithIcon = await openSearchMenu();
     const doc = dialog.document;
+    expect(menuWithIcon.style.getPropertyValue("--custom-menu-icon-light")).toContain("search-bibtex.svg");
     await waitForUpdateReady(doc);
     expect(candidateOptions(doc)[0].textContent).toContain("USENIX");
     expect(doc.getElementById("bibtex").value).toContain("{Near-Warm}");
@@ -291,6 +294,10 @@ describe("Search BibTeX in Zotero", () => {
     Zotero.Utilities.Internal.copyTextToClipboard = text => { copied = text; };
     clickAtCenter(dialog, doc.getElementById("copy"));
     expect(copied).toContain("title = {Second candidate}");
+    expect(doc.getElementById("copy").dataset.l10nId).toBe("search-bibtex-copy-confirmed");
+    clickAtCenter(dialog, options[0]);
+    expect(doc.getElementById("copy").dataset.l10nId).toBe("search-bibtex-copy");
+    expect(doc.getElementById("status").dataset.l10nId).toBe("search-bibtex-found");
     expect(hosts.size).toBe(4);
 
     const closed = new Promise(resolve => dialog.addEventListener("unload", resolve, { once: true }));
@@ -354,7 +361,7 @@ describe("Search BibTeX in Zotero", () => {
       const displayed = preview.value;
       expect(displayed).toBe(expected[index]);
       expect(doc.l10n.getAttributes(preview.labels[0]).args).toEqual({
-        position: index + 1, count: 3, source: index === 2 ? "openalex" : "crossref"
+        position: index + 1, count: 3, source: index === 2 ? "OpenAlex" : "Crossref"
       });
       clickAtCenter(dialog, doc.getElementById("copy"));
       expect(doc.getElementById("status").dataset.l10nId).toBe("search-bibtex-copied");
@@ -402,21 +409,71 @@ describe("Search BibTeX in Zotero", () => {
     const { win, form } = await openSettings();
     try {
       expect(form.querySelectorAll("fieldset legend").length).toBe(4);
+      const navigationIcon = win.Zotero_Preferences.navigation.selectedItem.querySelector("image");
+      expect(navigationIcon.getAttribute("src")).toContain("search-bibtex.svg");
       const checkboxes = [...form.querySelectorAll("li input")];
       expect(checkboxes.length).toBe(7);
       expect(checkboxes.filter(box => box.checked).length).toBe(6);
+      const save = form.querySelector('[type="submit"]');
+      const status = form.querySelector('[role="status"]');
+      expect(save.disabled).toBe(true);
+      const actions = form.querySelector(".search-bibtex-actions");
+      expect(win.getComputedStyle(actions).position).toBe("sticky");
+      expect(actions.getBoundingClientRect().bottom)
+        .toBeLessThanOrEqual(win.Zotero_Preferences.content.getBoundingClientRect().bottom + 1);
+      const edit = (field, value) => {
+        field.value = value;
+        field.dispatchEvent(new win.Event("input", { bubbles: true }));
+      };
+      const [firstSource, secondSource] = checkboxes.map(box => box.closest("li"));
+      const drag = (row, target, before, eventTarget = target) => {
+        const rank = row.querySelector(".source-rank");
+        const dataTransfer = new win.DataTransfer();
+        const send = (element, type, props = {}) =>
+          element.dispatchEvent(new win.DragEvent(type, { dataTransfer, bubbles: true, cancelable: true, ...props }));
+        send(rank, "dragstart");
+        expect(row.classList.contains("is-dragging")).toBe(true);
+        expect(rank.dataset.l10nId).toBe("search-bibtex-drag-source");
+        const bounds = target.getBoundingClientRect();
+        const clientY = before ? bounds.top : bounds.bottom - 1;
+        send(eventTarget, "dragover", { clientY });
+        const marker = before ? "drop-before" : "drop-after";
+        expect(target.classList.contains(marker)).toBe(true);
+        send(eventTarget, "drop", { clientY });
+        expect(target.classList.contains(marker)).toBe(false);
+        expect(row.classList.contains("is-dragging")).toBe(false);
+      };
+      drag(firstSource, secondSource, false, secondSource.querySelector(".source-description span").firstChild);
+      expect(secondSource.nextElementSibling).toBe(firstSource);
+      drag(firstSource, secondSource, true);
+      expect(firstSource.nextElementSibling).toBe(secondSource);
+      const thirdSource = secondSource.nextElementSibling;
+      const sourceList = firstSource.parentElement;
+      const transfer = new win.DataTransfer();
+      firstSource.querySelector(".source-rank").dispatchEvent(new win.DragEvent("dragstart", { dataTransfer: transfer }));
+      const gapY = (secondSource.getBoundingClientRect().bottom + thirdSource.getBoundingClientRect().top) / 2;
+      for (const type of ["dragover", "drop"]) {
+        sourceList.dispatchEvent(new win.DragEvent(type, { dataTransfer: transfer, clientY: gapY, cancelable: true }));
+      }
+      expect(secondSource.nextElementSibling).toBe(firstSource);
+      expect(firstSource.nextElementSibling).toBe(thirdSource);
+      drag(firstSource, secondSource, true);
+
       for (const field of [form.elements.limit, form.elements.timeout]) {
         const initial = field.value;
-        field.value = "0";
+        edit(field, "0");
+        expect(status.dataset.l10nId).toBe("search-bibtex-unsaved");
         expect(form.checkValidity()).toBe(false);
-        form.querySelector('[type="submit"]').click();
-        expect(form.querySelector('[role="status"]').dataset.tone).toBe("error");
+        save.click();
+        expect(status.dataset.tone).toBe("error");
+        expect(field.getAttribute("aria-invalid")).toBe("true");
         expect(Zotero.Prefs.get(pref, true)).toBeUndefined();
-        field.value = initial;
+        edit(field, initial);
+        expect(field.hasAttribute("aria-invalid")).toBe(false);
       }
 
       // Invalid Crossref email blocks submit and sets email error status
-      form.elements.crossrefMailto.value = "not-an-email";
+      edit(form.elements.crossrefMailto, "not-an-email");
       form.querySelector('[type="submit"]').click();
       expect(form.querySelector('[role="status"]').dataset.l10nId).toBe("search-bibtex-invalid-email");
       expect(form.querySelector('[role="status"]').dataset.tone).toBe("error");
@@ -428,14 +485,29 @@ describe("Search BibTeX in Zotero", () => {
       expect(form.elements.crossrefPlusApiToken.type).toBe("password");
       form.elements.showApiKeys.click();
       expect(form.elements.openalexApiKey.type).toBe("text");
+      expect(status.dataset.l10nId).toBe("search-bibtex-invalid-email");
       expect(form.elements.semanticScholarApiKey.type).toBe("text");
       expect(form.elements.crossrefPlusApiToken.type).toBe("text");
       form.elements.showApiKeys.click();
       expect(form.elements.openalexApiKey.type).toBe("password");
 
-      form.elements.openalexApiKey.value = " oa-host-key ";
+      const key = form.elements.openalexApiKey;
+      const [toggleKey, clearKey] = key.parentElement.querySelectorAll("button");
+      expect(clearKey.disabled).toBe(true);
+      edit(key, " oa-host-key ");
+      expect(clearKey.disabled).toBe(false);
+      toggleKey.click();
+      await win.document.l10n.translateElements([toggleKey, clearKey]);
+      expect(toggleKey.dataset.l10nId).toBe("search-bibtex-hide-credential");
+      expect(toggleKey.getAttribute("aria-label")).toContain("OpenAlex");
+      expect(clearKey.getAttribute("aria-label")).toContain("OpenAlex");
+      toggleKey.click();
+      expect(toggleKey.dataset.l10nId).toBe("search-bibtex-show-credential");
+      clearKey.click();
+      expect(clearKey.disabled).toBe(true);
+      edit(key, " oa-host-key ");
       form.elements.semanticScholarApiKey.value = " s2-host-key ";
-      form.elements.crossrefMailto.value = " host@example.org ";
+      edit(form.elements.crossrefMailto, " host@example.org ");
       form.elements.crossrefPlusApiToken.value = " plus-host-token ";
 
       form.elements.limit.value = 1;
@@ -445,6 +517,7 @@ describe("Search BibTeX in Zotero", () => {
         if (box.checked) box.click();
       }
       expect(checkboxes.every(box => box.closest("li").classList.contains("is-unchecked"))).toBe(true);
+      expect([...form.querySelectorAll(".source-rank")].every(rank => rank.textContent === "—")).toBe(true);
       form.querySelector('[type="submit"]').click();
       expect(form.querySelector('[role="status"]').dataset.l10nId).toBe("search-bibtex-choose-source");
       expect(form.querySelector('[role="status"]').dataset.tone).toBe("error");
@@ -509,6 +582,23 @@ describe("Search BibTeX in Zotero", () => {
       expect(reopened.form.elements.updateItemType.checked).toBe(false);
       expect(reopened.form.elements.updateCitationKey.checked).toBe(true);
       reopened.form.elements.defaults.click();
+      expect(reopened.form.elements.openalexApiKey.value).toBe("oa-host-key");
+      expect(JSON.parse(Zotero.Prefs.get(pref, true)).credentials.openalexApiKey).toBe("oa-host-key");
+      expect(reopened.form.elements.limit.matches(":disabled")).toBe(true);
+      reopened.win.document.documentElement.dispatchEvent(new reopened.win.KeyboardEvent("keydown", {
+        key: "Escape", bubbles: true, cancelable: true
+      }));
+      expect(reopened.win.document.activeElement).toBe(reopened.form.elements.defaults);
+      expect(reopened.form.elements.limit.matches(":disabled")).toBe(false);
+      expect(reopened.form.elements.openalexApiKey.value).toBe("oa-host-key");
+      const invalid = reopened.form.elements.limit;
+      invalid.value = "0";
+      invalid.dispatchEvent(new reopened.win.Event("input", { bubbles: true }));
+      reopened.form.querySelector('[type="submit"]').click();
+      expect(invalid.hasAttribute("aria-errormessage")).toBe(true);
+      reopened.form.elements.defaults.click();
+      reopened.form.elements.confirmDefaults.click();
+      expect(invalid.hasAttribute("aria-errormessage")).toBe(false);
       expect(reopened.form.elements.limit.value).toBe("10");
       expect(reopened.form.elements.openalexApiKey.value).toBe("");
       expect(reopened.form.elements.semanticScholarApiKey.value).toBe("");
@@ -523,11 +613,535 @@ describe("Search BibTeX in Zotero", () => {
     }
   });
 
+  it("reports preference write, reset and link failures while preserving the draft", async () => {
+    const { win, form } = await openSettings();
+    const originalSet = Zotero.Prefs.set;
+    const originalClear = Zotero.Prefs.clear;
+    const originalLaunch = Zotero.launchURL;
+    try {
+      const limit = form.elements.limit;
+      limit.value = "12";
+      limit.dispatchEvent(new win.Event("input", { bubbles: true }));
+      const status = form.querySelector('[role="status"]');
+      Zotero.Prefs.set = function (name, ...args) {
+        if (name === pref) throw new Error("Test settings write failure");
+        return originalSet.call(this, name, ...args);
+      };
+      form.querySelector('[type="submit"]').click();
+      expect(status.dataset.l10nId).toBe("search-bibtex-settings-save-error");
+      expect(limit.value).toBe("12");
+      expect(Zotero.Prefs.get(pref, true)).toBeUndefined();
+      expect(form.querySelector('[type="submit"]').disabled).toBe(false);
+
+      Zotero.Prefs.clear = function (name, ...args) {
+        if (name === pref) throw new Error("Test settings reset failure");
+        return originalClear.call(this, name, ...args);
+      };
+      form.elements.defaults.click();
+      form.elements.confirmDefaults.click();
+      expect(status.dataset.l10nId).toBe("search-bibtex-settings-reset-error");
+      expect(limit.value).toBe("12");
+      expect(limit.matches(":disabled")).toBe(false);
+
+      Zotero.launchURL = async () => { throw new Error("Test settings link failure"); };
+      const reported = new Promise(resolve => {
+        const observer = new win.MutationObserver(() => {
+          if (status.dataset.l10nId !== "search-bibtex-settings-link-error") return;
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(status, { attributes: true, attributeFilter: ["data-l10n-id"] });
+      });
+      form.querySelector(".search-bibtex-credential-actions a").click();
+      await reported;
+      expect(status.dataset.tone).toBe("error");
+    } finally {
+      Zotero.Prefs.set = originalSet;
+      Zotero.Prefs.clear = originalClear;
+      Zotero.launchURL = originalLaunch;
+      await closeWindow(win);
+    }
+  });
+
+  it("removes the settings Escape handler when its form is detached during reset", async () => {
+    const { win, form } = await openSettings();
+    try {
+      const confirmation = form.querySelector("#search-bibtex-reset-confirmation");
+      form.elements.defaults.click();
+      expect(confirmation.hidden).toBe(false);
+      const parent = form.parentElement;
+      form.remove();
+      await new Promise(resolve => win.queueMicrotask(resolve));
+      parent.append(form);
+      const escape = new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      form.elements.cancelDefaults.dispatchEvent(escape);
+      expect(escape.defaultPrevented).toBe(false);
+      expect(confirmation.hidden).toBe(false);
+    } finally {
+      await closeWindow(win);
+    }
+  });
+
+  it("locks candidate navigation and window closing while Zotero saves the item", async () => {
+    crossrefItems[0].DOI = "10.1234/transaction-lock";
+    doiEntries.set(crossrefItems[0].DOI, `@article{lock, title={${title}}, journal={New Journal}, year={2024}}`);
+    await openSearchMenu();
+    const doc = dialog.document;
+    await waitForUpdateReady(doc);
+    const apply = doc.getElementById("apply-update");
+    expect(apply.disabled).toBe(false);
+    const list = doc.getElementById("candidates");
+    const before = doc.getElementById("bibtex").value;
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const save = Zotero.Item.prototype.save;
+    Zotero.Item.prototype.save = async function (...args) {
+      if (this.id === item.id) {
+        started.resolve();
+        await release.promise;
+      }
+      return save.apply(this, args);
+    };
+    const finished = clickAndWaitUpdateStatus(doc, apply, "search-bibtex-update-ready");
+    try {
+      await started.promise;
+      expect(apply.getAttribute("aria-busy")).toBe("true");
+      expect(list.getAttribute("aria-busy")).toBe("true");
+      candidateOptions(doc)[1].click();
+      list.dispatchEvent(new dialog.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      list.dispatchEvent(new dialog.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      expect(dialog.dispatchEvent(new dialog.Event("DOMWindowClose", { cancelable: true }))).toBe(false);
+      dialog.close();
+      expect(dialog.closed).toBe(false);
+      expect(doc.getElementById("close").disabled).toBe(true);
+      expect(selectedCandidateIndex(doc)).toBe(0);
+      expect(doc.getElementById("bibtex").value).toBe(before);
+    } finally {
+      release.resolve();
+      Zotero.Item.prototype.save = save;
+      if (!dialog.closed) await finished;
+    }
+    expect(doc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-applied");
+    expect(doc.getElementById("undo-update").dataset.l10nId).toBe("search-bibtex-undo-context");
+    const escape = new dialog.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    escape.preventDefault();
+    list.dispatchEvent(escape);
+    expect(dialog.closed).toBe(false);
+  });
+
+  it("retries from the selector, accepts a custom title, and opens only web links", async () => {
+    sourcesUnavailable = true;
+    await openSearchMenu();
+    const doc = dialog.document;
+    const status = doc.getElementById("status");
+    expect(status.dataset.l10nId).toBe("search-bibtex-failed");
+    expect(doc.getElementById("candidates").tabIndex).toBe(-1);
+    expect(doc.getElementById("issues").hidden).toBe(false);
+
+    const waitForSearch = action => {
+      const result = Promise.withResolvers();
+      const observer = new dialog.MutationObserver(() => {
+        if (status.dataset.l10nId === "search-bibtex-searching") return;
+        observer.disconnect();
+        result.resolve();
+      });
+      observer.observe(status, { attributes: true, attributeFilter: ["data-l10n-id"] });
+      action();
+      return result.promise;
+    };
+    sourcesUnavailable = false;
+    const correctedTitle = "Corrected query title";
+    const doi = "10.1234/custom-query";
+    doiEntries.set(doi, `@article{corrected, title={${correctedTitle}}, doi={${doi}}}`);
+    crossrefItems = [{ title: [correctedTitle], DOI: doi }];
+    await waitForSearch(() => doc.getElementById("retry").click());
+    expect(status.dataset.l10nId).toBe("search-bibtex-found");
+    expect(doc.getElementById("issues").open).toBe(false);
+    expect(doc.getElementById("open-settings").hidden).toBe(false);
+    expect(doc.getElementById("open-settings").parentElement).toBe(doc.getElementById("issues").parentElement);
+    expect(doc.getElementById("issues-announcement").dataset.l10nId).toBe("search-bibtex-source-issues");
+    const bridge = Zotero.SearchBibtexHostBridge;
+    const openPreferences = bridge.openPreferences;
+    try {
+      bridge.openPreferences = () => { throw new Error("Test open settings failure"); };
+      doc.getElementById("open-settings").click();
+      const failure = doc.getElementById("operation-error");
+      expect(failure.hidden).toBe(false);
+      expect(failure.textContent).toContain("Test open settings failure");
+    } finally {
+      bridge.openPreferences = openPreferences;
+    }
+
+    const input = doc.getElementById("query-value");
+    const queryForm = doc.getElementById("query-form");
+    doc.getElementById("custom-search").open = true;
+    doc.getElementById("query-kind").value = "doi";
+    input.value = "an invalid DOI";
+    queryForm.requestSubmit();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    doc.getElementById("query-kind").value = "title";
+    input.value = correctedTitle;
+    capturedRequests.length = 0;
+    await waitForSearch(() => queryForm.requestSubmit());
+    const crossref = capturedRequests.find(request => request.host === "api.crossref.org");
+    expect(new URL(crossref.url).searchParams.get("query.title")).toBe(correctedTitle);
+    const resetQuery = doc.getElementById("reset-query");
+    expect(resetQuery.hidden).toBe(false);
+    expect(doc.getElementById("custom-query-summary").dataset.l10nId).toBe("search-bibtex-custom-query-active");
+    expect(item.getField("caseName")).toBe(title);
+    expect(candidateOptions(doc)[0].querySelector(".badge-score").dataset.l10nId).toBe("search-bibtex-score");
+    const originalLaunch = Zotero.launchURL;
+    const opened = [];
+    Zotero.launchURL = url => opened.push(url);
+    try {
+      doc.querySelector("#candidate-links a").click();
+      expect(opened).toEqual([`https://doi.org/${doi}`]);
+      expect(() => Zotero.SearchBibtexHostBridge.openExternalUrl("file:///tmp/test")).toThrow();
+      expect(opened.length).toBe(1);
+    } finally {
+      Zotero.launchURL = originalLaunch;
+    }
+
+    await waitForUpdateReady(doc);
+    const apply = doc.getElementById("apply-update");
+    expect(apply.disabled).toBe(false);
+    let attemptedUpdate = false;
+    const preventUpdate = event => {
+      attemptedUpdate = true;
+      event.stopImmediatePropagation();
+    };
+    apply.addEventListener("click", preventUpdate, true);
+    doc.getElementById("custom-search").open = true;
+    const mac = dialog.navigator.platform.startsWith("Mac");
+    input.dispatchEvent(new dialog.KeyboardEvent("keydown", {
+      key: "Enter", ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true
+    }));
+    expect(attemptedUpdate).toBe(false);
+    apply.removeEventListener("click", preventUpdate, true);
+
+    capturedRequests.length = 0;
+    await waitForSearch(() => resetQuery.click());
+    const originalQuery = capturedRequests.find(request => request.host === "api.crossref.org");
+    expect(new URL(originalQuery.url).searchParams.get("query.title")).toBe(title);
+    expect(input.value).toBe("");
+    expect(resetQuery.hidden).toBe(true);
+    expect(doc.getElementById("custom-query-summary").dataset.l10nId).toBe("search-bibtex-custom-search");
+  });
+
+  it("preserves focus during a search and leaves Escape to the native dropdown", async () => {
+    await openSearchMenu();
+    const doc = dialog.document;
+    const status = doc.getElementById("status");
+    const bridge = Zotero.SearchBibtexHostBridge;
+    const fetch = bridge.fetch;
+    const gate = Promise.withResolvers();
+    bridge.fetch = async (...args) => {
+      await gate.promise;
+      return fetch(...args);
+    };
+    try {
+      const settled = new Promise(resolve => {
+        const observer = new dialog.MutationObserver(() => {
+          if (status.dataset.l10nId !== "search-bibtex-found") return;
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(status, { attributes: true, attributeFilter: ["data-l10n-id"] });
+      });
+      doc.getElementById("retry").click();
+      expect(doc.activeElement).toBe(status);
+      expect(dialog.getComputedStyle(status).outlineStyle).toBe("none");
+      const close = doc.getElementById("close");
+      close.focus();
+      gate.resolve();
+      await settled;
+      expect(doc.activeElement).toBe(close);
+    } finally {
+      gate.resolve();
+      bridge.fetch = fetch;
+    }
+
+    const customSearch = doc.getElementById("custom-search");
+    const select = doc.getElementById("query-kind");
+    const pressEscape = () => {
+      const escape = new dialog.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      doc.activeElement.dispatchEvent(escape);
+      expect(escape.defaultPrevented).toBe(true);
+    };
+    customSearch.open = true;
+    select.focus();
+    const nativeKeyDriver = Services.env.get("SEARCH_BIBTEX_TEST_XDOTOOL");
+    if (nativeKeyDriver) {
+      await Zotero.Utilities.Internal.exec(nativeKeyDriver, [
+        "search", "--onlyvisible", "--name", "^Search BibTeX", "windowfocus", "--sync", "%@"
+      ]);
+      clickAtCenter(dialog, select);
+      expect(select.matches(":open")).toBe(true);
+      await Zotero.Utilities.Internal.exec(nativeKeyDriver, ["key", "Escape"]);
+      await new Promise(resolve => dialog.requestAnimationFrame(resolve));
+      expect(select.matches(":open")).toBe(false);
+      expect(customSearch.open).toBe(true);
+      expect(dialog.closed).toBe(false);
+      await Zotero.Utilities.Internal.exec(nativeKeyDriver, ["key", "Escape"]);
+      await new Promise(resolve => dialog.requestAnimationFrame(resolve));
+    } else {
+      pressEscape();
+    }
+    expect(customSearch.open).toBe(false);
+    expect(dialog.closed).toBe(false);
+    expect(doc.activeElement).toBe(customSearch.querySelector("summary"));
+    await waitForUpdateReady(doc);
+    const mode = doc.getElementById("update-mode");
+    mode.focus();
+    expect(doc.activeElement).toBe(mode);
+    const closed = new Promise(resolve => dialog.addEventListener("unload", resolve, { once: true }));
+    pressEscape();
+    await closed;
+  });
+
+  it("uses system disabled colors for primary buttons in forced-colors mode", async () => {
+    await openSearchMenu();
+    const doc = dialog.document;
+    await waitForUpdateReady(doc);
+    dialog.browsingContext.forcedColorsOverride = "active";
+    try {
+      expect(dialog.matchMedia("(forced-colors: active)").matches).toBe(true);
+      const apply = doc.getElementById("apply-update");
+      // Read the colors after each state change, outside the transition.
+      apply.style.transition = "none";
+      apply.disabled = true;
+      const disabled = dialog.getComputedStyle(apply);
+      expect(disabled.forcedColorAdjust).toBe("auto");
+      expect(disabled.opacity).toBe("1");
+      const reference = doc.createElement("span");
+      reference.style.color = "GrayText";
+      reference.style.forcedColorAdjust = "none";
+      doc.body.append(reference);
+      expect(disabled.color).toBe(dialog.getComputedStyle(reference).color);
+      apply.disabled = false;
+      const enabled = dialog.getComputedStyle(apply);
+      expect(enabled.forcedColorAdjust).toBe("none");
+      reference.style.color = "HighlightText";
+      reference.style.backgroundColor = "Highlight";
+      const activePalette = dialog.getComputedStyle(reference);
+      expect(enabled.color).toBe(activePalette.color);
+      expect(enabled.backgroundColor).toBe(activePalette.backgroundColor);
+      reference.remove();
+    } finally {
+      dialog.browsingContext.forcedColorsOverride = "none";
+    }
+  });
+
+  it("remembers the selector size and reflows narrow windows", async () => {
+    const sizePref = "extensions.zotero.search-bibtex.selectorSize";
+    const splitterPref = "extensions.zotero.search-bibtex.bibtex-splitter.percent";
+    Zotero.Prefs.set(sizePref, "100x100", true);
+    await openSearchMenu();
+    try {
+      expect(dialog.innerWidth).toBeGreaterThanOrEqual(520);
+      expect(dialog.innerHeight).toBeGreaterThanOrEqual(400);
+      const resizes = new Promise(resolve => dialog.addEventListener("resize", resolve, { once: true }));
+      const previousSize = Zotero.Prefs.get(sizePref, true);
+      dialog.resizeTo(780, 600);
+      await resizes;
+      const size = [dialog.innerWidth, dialog.innerHeight];
+      expect(Zotero.Prefs.get(sizePref, true)).toBe(previousSize);
+      const doc = dialog.document;
+      const splitter = doc.getElementById("bibtex-splitter");
+      const candidatePanel = doc.getElementById("candidates-panel");
+      const leftPane = candidatePanel.closest(".left-pane");
+      const oldPaneHeight = leftPane.getBoundingClientRect().height;
+      const oldCandidateHeight = candidatePanel.getBoundingClientRect().height;
+      splitter.dispatchEvent(new dialog.KeyboardEvent("keydown", { key: "ArrowDown", cancelable: true }));
+      const savedRatio = splitter.getAttribute("aria-valuenow");
+      expect(candidatePanel.getBoundingClientRect().height).toBeGreaterThan(oldCandidateHeight);
+      expect(leftPane.getBoundingClientRect().height).toBe(oldPaneHeight);
+      expect(Zotero.Prefs.get(splitterPref, true)).toBe(Number(savedRatio));
+      expect(dialog.getComputedStyle(doc.getElementById("workspace-splitter")).display).toBe("none");
+      expect(dialog.getComputedStyle(doc.getElementById("update-preview")).containerType).toBe("inline-size");
+      const footerTop = doc.querySelector(".dialog-footer").getBoundingClientRect().top;
+      expect(doc.querySelector(".workspace").getBoundingClientRect().bottom).toBeLessThanOrEqual(footerTop);
+      expect(doc.getElementById("update-preview").getBoundingClientRect().bottom).toBeLessThanOrEqual(footerTop);
+      await closeWindow(dialog);
+      expect(Zotero.Prefs.get(sizePref, true)).toBe(size.join("x"));
+      await openSearchMenu();
+      expect([dialog.innerWidth, dialog.innerHeight]).toEqual(size);
+      expect(dialog.document.getElementById("bibtex-splitter").getAttribute("aria-valuenow")).toBe(savedRatio);
+    } finally {
+      Zotero.Prefs.clear(sizePref, true);
+      Zotero.Prefs.clear(splitterPref, true);
+    }
+  });
+
+  it("keeps a valid splitter ratio at zero size and reports preference write failure", async () => {
+    await openSearchMenu();
+    const doc = dialog.document;
+    const splitter = doc.getElementById("bibtex-splitter");
+    const pane = splitter.parentElement;
+    const splitterPref = "extensions.zotero.search-bibtex.bibtex-splitter.percent";
+    const ratio = splitter.getAttribute("aria-valuenow");
+    const [x, y] = center(splitter);
+    dialog.windowUtils.sendMouseEvent("mousedown", x, y, 0, 1, 0);
+    try {
+      expect(doc.activeElement).toBe(splitter);
+      pane.style.blockSize = "0px";
+      expect(pane.getBoundingClientRect().height).toBe(0);
+      dialog.windowUtils.sendMouseEvent("mousemove", x, y + 20, 0, 0, 0, false, 0,
+        dialog.MouseEvent.MOZ_SOURCE_MOUSE, true, false, 1);
+      expect(splitter.getAttribute("aria-valuenow")).toBe(ratio);
+      expect(pane.style.getPropertyValue("--candidate-size")).toBe(`${ratio}%`);
+    } finally {
+      pane.style.removeProperty("block-size");
+      dialog.windowUtils.sendMouseEvent("mouseup", x, y, 0, 1, 0);
+    }
+
+    const originalSet = Zotero.Prefs.set;
+    const saved = Zotero.Prefs.get(splitterPref, true);
+    try {
+      Zotero.Prefs.set = function (name, ...args) {
+        if (name === splitterPref) throw new Error("Test splitter preference failure");
+        return originalSet.call(this, name, ...args);
+      };
+      splitter.dispatchEvent(new dialog.KeyboardEvent("keydown", { key: "End", cancelable: true }));
+      expect(splitter.getAttribute("aria-valuenow")).toBe(splitter.getAttribute("aria-valuemax"));
+      expect(Zotero.Prefs.get(splitterPref, true)).toBe(saved);
+      expect(doc.getElementById("operation-error").textContent).toContain("Test splitter preference failure");
+    } finally {
+      Zotero.Prefs.set = originalSet;
+    }
+    splitter.dispatchEvent(new dialog.KeyboardEvent("keydown", { key: "ArrowUp", cancelable: true }));
+    expect(Zotero.Prefs.get(splitterPref, true)).toBe(Number(splitter.getAttribute("aria-valuenow")));
+    Zotero.Prefs.clear(splitterPref, true);
+  });
+
+  it("keeps the focused diff checkbox and scroll position while toggling changes", async () => {
+    item.setType(Zotero.ItemTypes.getID("journalArticle"));
+    item.setField("title", "2023 Symposium on Operating Systems");
+    item.setCreators([
+      { creatorType: "author", firstName: "Previous", lastName: "First" },
+      { creatorType: "author", firstName: "Unchanged", lastName: "Middle" },
+      { creatorType: "author", firstName: "Previous", lastName: "Last" }
+    ]);
+    await item.saveTx();
+    const doi = "10.1234/diff-checkbox";
+    doiEntries.set(doi, `@article{diff, title={2024 Symposium on Distributed Systems}, journal={Journal}, author={New First and Unchanged Middle and New Last}, year={2024}, volume={2}, number={3}, pages={1--8}, abstract={${"An abstract with several words. ".repeat(30)}}}`);
+    crossrefItems = [{ title: [title], DOI: doi }];
+    await openSearchMenu();
+    const doc = dialog.document;
+    await waitForUpdateReady(doc);
+    const diff = doc.getElementById("diff-list");
+    const getRows = () => [...diff.querySelectorAll("[data-diff-key]")].map(row => row.dataset.diffKey);
+    const rows = getRows();
+    expect(rows.slice(0, 3)).toEqual(["title", "author", "publicationTitle"]);
+    const titleRow = () => diff.querySelector('[data-diff-key="title"]');
+    const checkbox = titleRow().querySelector("input");
+    checkbox.focus();
+    diff.style.maxHeight = "150px";
+    diff.scrollTop = 30;
+    const originalScroll = diff.scrollTop;
+    expect(originalScroll).toBeGreaterThan(0);
+    checkbox.click();
+    expect(getRows()).toEqual(rows);
+    expect(doc.activeElement).toBe(titleRow().querySelector("input"));
+    expect(diff.scrollTop).toBe(originalScroll);
+    expect(titleRow().querySelector("input").checked).toBe(false);
+
+    const value = titleRow().querySelector(".diff-after .diff-text");
+    const range = doc.createRange();
+    range.selectNodeContents(value);
+    dialog.getSelection().addRange(range);
+    expect(dialog.getSelection().toString()).toContain("Symposium on Distributed Systems");
+    value.click();
+    expect(titleRow().querySelector("input").checked).toBe(false);
+    const highlighted = container => [...container.querySelectorAll("mark")].map(mark => mark.textContent);
+    expect(highlighted(titleRow().querySelector(".diff-before"))).toEqual(["2023", "Operating"]);
+    expect(highlighted(value)).toEqual(["2024", "Distributed"]);
+    expect(highlighted(diff.querySelector('[data-diff-key="author"] .diff-after'))).toEqual(["New First", "New Last"]);
+    dialog.getSelection().removeAllRanges();
+    const abstract = diff.querySelector('[data-diff-key="abstractNote"]');
+    expect(abstract.classList.contains("collapsed")).toBe(true);
+    abstract.querySelector("button").click();
+    expect(abstract.classList.contains("collapsed")).toBe(false);
+    diff.querySelector("#diff-select-all").click();
+    expect(diff.querySelector("#diff-select-all").checked).toBe(true);
+    diff.querySelector("#diff-select-all").click();
+    expect(doc.getElementById("apply-update").disabled).toBe(true);
+  });
+
+  it("locks type conversion when Extra has a conflicting arXiv identifier", async () => {
+    Zotero.Prefs.set(pref, JSON.stringify({ sourcePriority: ["crossref"] }), true);
+    item.setType(Zotero.ItemTypes.getID("preprint"));
+    item.setField("title", title);
+    item.setField("repository", "arXiv");
+    item.setField("archiveID", "2405.00001v1");
+    item.setField("extra", "arXiv: 2301.00001");
+    await item.saveTx();
+    const doi = "10.1234/extra-locked";
+    doiEntries.set(doi, `@inproceedings{locked, title={${title}}, booktitle={Proceedings}, doi={${doi}}}`);
+    crossrefItems = [{ title: [title], DOI: doi }];
+    await openSearchMenu();
+    const doc = dialog.document;
+    await waitForUpdateReady(doc);
+    const row = doc.querySelector('[data-diff-kind="itemType"]');
+    const checkbox = row.querySelector("input");
+    expect(checkbox.disabled).toBe(true);
+    expect(checkbox.checked).toBe(false);
+    const note = doc.getElementById(checkbox.getAttribute("aria-describedby"));
+    expect(note.dataset.l10nId).toBe("search-bibtex-diff-type-locked");
+    expect(doc.querySelector("#update-conflicts p").dataset.l10nId).toBe("search-bibtex-update-type-blocked-conflict");
+  });
+
+  it("excludes a preprint downgrade from bulk selection and includes it in bulk clearing", async () => {
+    Zotero.Prefs.set(pref, JSON.stringify({ sourcePriority: ["crossref"] }), true);
+    item.setType(Zotero.ItemTypes.getID("journalArticle"));
+    item.setField("title", title);
+    item.setField("publicationTitle", "Formal Journal");
+    await item.saveTx();
+    const doi = "10.48550/arXiv.2405.00001";
+    doiEntries.set(doi.toLowerCase(), "@misc{preprint, title={Updated title}, archivePrefix={arXiv}, eprint={2405.00001}, url={https://arxiv.org/abs/2405.00001v1}}");
+    crossrefItems = [{ title: ["Updated title"], DOI: doi }];
+    await openSearchMenu();
+    const doc = dialog.document;
+    await waitForUpdateReady(doc);
+    const type = () => doc.querySelector('[data-diff-kind="itemType"] input');
+    const selectAll = () => doc.getElementById("diff-select-all");
+    expect(type().checked).toBe(false);
+    expect(type().closest(".diff-row").querySelector(".diff-note").dataset.l10nId).toBe("search-bibtex-diff-downgrade-hint");
+    selectAll().click();
+    expect(selectAll().checked).toBe(false);
+    type().click();
+    expect(type().checked).toBe(true);
+    expect(selectAll().indeterminate).toBe(true);
+    selectAll().click();
+    expect(selectAll().checked).toBe(true);
+    selectAll().click();
+    expect(type().checked).toBe(false);
+
+    const { renderDiff } = ChromeUtils.importESModule("chrome://search-bibtex/content/diff-view.mjs");
+    const onlyType = doc.createElement("div");
+    const placeholder = doc.createElement("p");
+    const itemType = {
+      beforeLabel: "Journal Article", afterLabel: "Preprint",
+      selectable: true, selected: false, isDowngradeToPreprint: true
+    };
+    for (const selected of [false, true]) {
+      itemType.selected = selected;
+      renderDiff(onlyType, placeholder, { diff: { itemType, fields: [], creators: [] } }, null, new Set(), () => {});
+      expect(onlyType.querySelector("#diff-select-all")).toBeNull();
+      expect(onlyType.querySelector(".diff-row input").checked).toBe(selected);
+    }
+    expect(selectAll().checked).toBe(false);
+    expect(doc.getElementById("apply-update").disabled).toBe(true);
+    selectAll().click();
+    expect(type().checked).toBe(false);
+  });
+
   it("lets the user reset an unreadable preference and surfaces selector read errors cleanly", async () => {
     Zotero.Prefs.set(pref, "{", true);
     await openSearchMenu();
     expect(dialog.document.getElementById("status").dataset.l10nId).toBe("search-bibtex-failed");
     expect(dialog.document.getElementById("issues").textContent).toBeTruthy();
+    expect(dialog.document.getElementById("open-settings").hidden).toBe(false);
     const closed = new Promise(resolve => dialog.addEventListener("unload", resolve, { once: true }));
     clickAtCenter(dialog, dialog.document.getElementById("close"));
     await closed;
@@ -537,7 +1151,16 @@ describe("Search BibTeX in Zotero", () => {
       expect(form.querySelector('[role="status"]').dataset.l10nId).toBe("search-bibtex-settings-read-error");
       expect(form.querySelector('[role="status"]').dataset.tone).toBe("error");
       expect(Zotero.Prefs.get(pref, true)).toBe("{");
+      expect(form.querySelector('[type="submit"]').disabled).toBe(true);
+      const password = form.elements.openalexApiKey;
+      const [show, clear] = password.parentElement.querySelectorAll("button");
+      await win.document.l10n.translateElements([show, clear]);
+      expect(show.textContent.trim()).toBeTruthy();
+      expect(show.getAttribute("aria-label")).toContain("OpenAlex");
+      expect(clear.disabled).toBe(true);
+      expect(Number(win.getComputedStyle(password.closest("fieldset")).opacity)).toBeLessThan(1);
       form.elements.defaults.click();
+      form.elements.confirmDefaults.click();
       expect(form.querySelector('[role="status"]').dataset.tone).toBe("success");
       expect(form.querySelectorAll("li input:checked").length).toBe(6);
       expect(Zotero.Prefs.get(pref, true)).toBeUndefined();
@@ -1100,6 +1723,9 @@ describe("Search BibTeX in Zotero", () => {
       expect(["search-bibtex-undo-partial", "search-bibtex-undo-all-conflicted"]).toContain(
         doc2.getElementById("update-status").dataset.l10nId
       );
+      const undoArgs = doc2.l10n.getAttributes(doc2.getElementById("update-status")).args;
+      expect(undoArgs.linkedCount).toBeGreaterThan(0);
+      expect(undoArgs.linked).toContain(await doc2.l10n.formatValue("search-bibtex-diff-item-type"));
 
       Zotero.Items.unload(preprint.id);
       const afterBlocked = await Zotero.Items.getAsync(preprint.id);
@@ -1150,7 +1776,8 @@ describe("Search BibTeX in Zotero", () => {
       }
 
       expect(doc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-tx-failed");
-      expect(doc.getElementById("issues").textContent).toContain("Simulated save failure");
+      expect(doc.l10n.getAttributes(doc.getElementById("update-status")).args.detail).toContain("Simulated save failure");
+      expect(doc.getElementById("issues").textContent).not.toContain("Simulated save failure");
       expect(doc.getElementById("undo-update").disabled).toBe(true);
       // In-memory reference must have zero partial edits
       expect(bridge.readItemSnapshot(preprint)).toEqual(beforeSnap);
@@ -1164,6 +1791,7 @@ describe("Search BibTeX in Zotero", () => {
       // Retry with fresh preview commits once
       await clickAndWaitUpdateStatus(doc, doc.getElementById("apply-update"), "search-bibtex-update-tx-failed");
       expect(doc.getElementById("update-status").dataset.l10nId).toBe("search-bibtex-update-applied");
+      expect(doc.l10n.getAttributes(doc.getElementById("update-status")).args.detail).toBeUndefined();
       expect(doc.getElementById("undo-update").disabled).toBe(false);
 
       Zotero.Items.unload(preprint.id);

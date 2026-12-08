@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { formatBibtexText, itemMetadata, searchItem } from "../src/search.js";
+import { candidateLinks, formatBibtexText, itemMetadata, searchItem } from "../src/search.js";
 import {
   defaultCredentialsSettings,
   defaultSettings,
@@ -22,6 +22,39 @@ function item(fields: Record<string, string>) {
 }
 
 describe("Zotero library search", () => {
+  it("shows each DOI or arXiv destination once while keeping unrelated web pages", () => {
+    expect(candidateLinks({ doi: "10.1234/Paper", url: "http://dx.doi.org/10.1234%2FP%61PER?locatt=landing" }))
+      .toEqual([{ label: "DOI", url: "https://doi.org/10.1234/paper" }]);
+    expect(candidateLinks({ arxivId: "2401.12345v2", url: "http://www.arxiv.org/pdf/2401.12345v1.pdf" }))
+      .toEqual([{ label: "arXiv", url: "https://arxiv.org/abs/2401.12345v2" }]);
+    expect(candidateLinks({ doi: "10.1234/paper", url: "https://example.test/10.1234/paper" }))
+      .toEqual([{ label: "DOI", url: "https://doi.org/10.1234/paper" }, { url: "https://example.test/10.1234/paper" }]);
+    expect(candidateLinks({ url: "file:///local.pdf" })).toEqual([]);
+  });
+
+  it("validates empty or malformed DOI values and canonicalizes resolver URLs", () => {
+    for (const doi of [" ", "doi:", "10.1234/", "10.1234/has space", "10.1234/\uD800", "10.1234/a\\b"]) {
+      expect(candidateLinks({ doi, url: "https://example.test/paper" })).toEqual([{ url: "https://example.test/paper" }]);
+    }
+    expect(candidateLinks({
+      doi: "10.1002/(SICI)example",
+      url: "http://dx.doi.org/10.1002/%28SICI%29example/"
+    })).toEqual([{ label: "DOI", url: "https://doi.org/10.1002/(sici)example" }]);
+    expect(candidateLinks({ doi: "10.1234/Paper", url: "invalid URL" }))
+      .toEqual([{ label: "DOI", url: "https://doi.org/10.1234/paper" }]);
+  });
+
+  it("validates and normalizes arXiv identifiers without dropping independent links", () => {
+    for (const arxivId of [" ", "2401.12345v0", "2413.12345", "2401.12345/other", "2401.12345\uD800"]) {
+      expect(candidateLinks({ arxivId, url: "https://example.test/paper" }))
+        .toEqual([{ url: "https://example.test/paper" }]);
+    }
+    expect(candidateLinks({ arxivId: " arXiv: 2401.12345V2 ", url: "https://arxiv.org/pdf/2401.12345v1.pdf" }))
+      .toEqual([{ label: "arXiv", url: "https://arxiv.org/abs/2401.12345v2" }]);
+    expect(candidateLinks({ arxivId: "math.GT/0309136v2", url: "https://arxiv.org/abs/math.GT%2F0309136v1" }))
+      .toEqual([{ label: "arXiv", url: "https://arxiv.org/abs/math.GT/0309136v2" }]);
+  });
+
   it("reads structured identifiers, authors and dates from the selected item", () => {
     expect(itemMetadata(item({
       title: " A  paper ", year: "2024", DOI: "https://doi.org/10.1234/PAPER",

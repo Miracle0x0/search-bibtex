@@ -1,30 +1,11 @@
 :root {
   color-scheme: light dark;
   font: menu;
-  --sb-border: light-dark(
-    color-mix(in srgb, CanvasText 15%, transparent),
-    color-mix(in srgb, CanvasText 18%, transparent)
-  );
-  --sb-border-soft: light-dark(
-    color-mix(in srgb, CanvasText 9%, transparent),
-    color-mix(in srgb, CanvasText 12%, transparent)
-  );
-  --sb-surface: light-dark(
-    color-mix(in srgb, CanvasText 2.5%, Field),
-    color-mix(in srgb, CanvasText 5%, Field)
-  );
   --sb-surface-recessed: light-dark(
     color-mix(in srgb, CanvasText 3.8%, Field),
     color-mix(in srgb, CanvasText 7%, Field)
   );
-  --sb-text-muted: light-dark(
-    color-mix(in srgb, CanvasText 62%, Canvas),
-    color-mix(in srgb, CanvasText 66%, Canvas)
-  );
   --sb-shadow: 0 1px 2px color-mix(in srgb, CanvasText 5%, transparent);
-  --sb-warn: light-dark(#b45309, #fbbf24);
-  --sb-error: light-dark(#b91c1c, #f87171);
-  --sb-success: light-dark(#15803d, #4ade80);
   --sb-added-bg: light-dark(rgba(22, 163, 74, .08), rgba(74, 222, 128, .12));
   --sb-added-border: light-dark(rgba(22, 163, 74, .36), rgba(74, 222, 128, .42));
   --sb-removed-bg: light-dark(rgba(220, 38, 38, .07), rgba(248, 113, 113, .11));
@@ -51,6 +32,7 @@ body {
 
 select,
 textarea,
+input,
 button {
   font: inherit;
   color: inherit;
@@ -62,46 +44,8 @@ textarea {
   color: FieldText;
 }
 
-:is(button, select, input, textarea):focus-visible {
-  outline: 2px solid AccentColor;
-  outline-offset: 1px;
-}
-
 button {
   min-block-size: 2rem;
-  padding: .34rem .88rem;
-  border-radius: 6px;
-  border: 1px solid var(--sb-border);
-  background-color: Field;
-  color: FieldText;
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
-}
-
-button:hover:not(:disabled) {
-  background-color: color-mix(in srgb, AccentColor 9%, Field);
-  border-color: color-mix(in srgb, AccentColor 42%, var(--sb-border));
-}
-
-button:active:not(:disabled) {
-  transform: translateY(.5px);
-}
-
-button:disabled {
-  opacity: .46;
-  cursor: default;
-}
-
-button.primary {
-  background-color: AccentColor;
-  color: AccentColorText;
-  border-color: AccentColor;
-  font-weight: 600;
-}
-
-button.primary:hover:not(:disabled) {
-  background-color: color-mix(in srgb, AccentColor 88%, CanvasText);
-  border-color: AccentColor;
 }
 
 p {
@@ -167,6 +111,10 @@ h1 {
   flex-shrink: 0;
 }
 
+#status:focus {
+  outline: none;
+}
+
 #status[data-tone="searching"] {
   color: CanvasText;
   border-color: color-mix(in srgb, AccentColor 38%, var(--sb-border));
@@ -210,18 +158,17 @@ h1 {
   opacity: 1;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  #status[data-tone="searching"]::before {
-    animation: none;
-  }
+#issue-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: .45rem;
 }
 
 #issues {
-  white-space: pre-wrap;
+  flex: 1 1 15rem;
+  min-inline-size: 0;
   overflow-wrap: anywhere;
-  max-height: 4.5rem;
-  overflow: auto;
-  scrollbar-width: thin;
   padding: .42rem .65rem;
   border-radius: 6px;
   font-size: .87em;
@@ -231,20 +178,33 @@ h1 {
   background-color: color-mix(in srgb, var(--sb-warn) 9%, Field);
 }
 
+.issue-details {
+  max-block-size: 6rem;
+  overflow: auto;
+  scrollbar-width: thin;
+  margin-block-start: .35rem;
+}
+
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 /* Workspace & Panels */
 
 .workspace {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(21.5rem, 43%) minmax(0, 1fr);
-  gap: .8rem;
+  grid-template-columns: minmax(14rem, var(--left-size, 41%)) .65rem minmax(0, 1fr);
 }
 
 .left-pane {
-  display: flex;
-  flex-direction: column;
-  gap: .7rem;
+  display: grid;
+  grid-template-rows: minmax(0, var(--candidate-size, 57%)) .65rem minmax(0, 1fr);
   min-height: 0;
   min-width: 0;
 }
@@ -280,14 +240,6 @@ h1 {
   font-size: .88em;
   font-variant-numeric: tabular-nums;
   color: var(--sb-text-muted);
-}
-
-.candidates-panel {
-  flex: 1.15;
-}
-
-.bibtex-panel {
-  flex: 0.85;
 }
 
 /* Candidate list */
@@ -376,6 +328,10 @@ h1 {
 }
 
 .candidate-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   font-weight: 600;
   font-size: .94em;
   line-height: 1.34;
@@ -398,6 +354,11 @@ h1 {
   background-color: var(--sb-surface);
   color: CanvasText;
   white-space: nowrap;
+}
+
+.badge-source[data-source="usenix"] {
+  border-color: light-dark(rgba(3, 105, 161, .4), rgba(125, 211, 252, .48));
+  background-color: light-dark(rgba(3, 105, 161, .12), rgba(125, 211, 252, .17));
 }
 
 .badge-source[data-source="dblp"] {
@@ -460,7 +421,7 @@ h1 {
   overflow-wrap: anywhere;
 }
 
-.candidate-meta-item:not(.meta-id):not(:last-child)::after {
+.candidate-meta-item:not(.meta-id):has(+ .candidate-meta-item:not(.meta-id))::after {
   content: "·";
   margin-inline-start: .42rem;
   opacity: .55;
@@ -503,6 +464,7 @@ h1 {
 
 .right-pane {
   min-width: 0;
+  container-type: inline-size;
 }
 
 .update-header {
@@ -596,15 +558,7 @@ h1 {
   border-bottom: 1px solid var(--sb-border-soft);
   background-color: Field;
   color: FieldText;
-  transition: background-color 110ms ease, opacity 110ms ease;
-}
-
-.diff-row:not(.diff-header):not(.linked) {
-  cursor: pointer;
-}
-
-.diff-row:not(.diff-header):not(.linked):hover {
-  background-color: color-mix(in srgb, AccentColor 4%, Field);
+  flex-shrink: 0;
 }
 
 .diff-row.diff-header {
@@ -646,8 +600,9 @@ h1 {
   background-color: color-mix(in srgb, AccentColor 5%, Field);
 }
 
-.diff-row.unchecked {
-  opacity: .48;
+.diff-row.unchecked .diff-after {
+  border-color: var(--sb-border-soft);
+  color: var(--sb-text-muted);
 }
 
 .diff-field {
@@ -676,22 +631,18 @@ h1 {
   border: 1px solid transparent;
 }
 
-.diff-header .diff-value {
-  padding: 0;
-}
-
-.diff-row[data-change-kind="added"]:not(.unchecked) .diff-after:not(.diff-empty) {
+.diff-row[data-change-kind="added"]:not(.unchecked, .detailed) .diff-after:not(.diff-empty) {
   background-color: var(--sb-added-bg);
   border-color: var(--sb-added-border);
 }
 
-.diff-row[data-change-kind="replaced"]:not(.unchecked) .diff-before:not(.diff-empty),
+.diff-row[data-change-kind="replaced"]:not(.unchecked, .detailed) .diff-before:not(.diff-empty),
 .diff-row[data-change-kind="cleared"]:not(.unchecked) .diff-before:not(.diff-empty) {
   background-color: var(--sb-removed-bg);
   border-color: var(--sb-removed-border);
 }
 
-.diff-row[data-change-kind="replaced"]:not(.unchecked) .diff-after:not(.diff-empty),
+.diff-row[data-change-kind="replaced"]:not(.unchecked, .detailed) .diff-after:not(.diff-empty),
 .diff-row[data-change-kind="moved"]:not(.unchecked) .diff-after:not(.diff-empty) {
   background-color: var(--sb-added-bg);
   border-color: var(--sb-added-border);
@@ -727,21 +678,291 @@ h1 {
   flex-wrap: wrap;
 }
 
-@media (max-width: 780px) {
+@media (max-width: 900px), (max-height: 520px) {
   body {
     overflow: auto;
+    min-block-size: 100vh;
+    height: auto;
   }
+
+  .workspace {
+    flex: 1 0 auto;
+  }
+}
+
+@media (max-width: 900px) {
   .workspace {
     grid-template-columns: 1fr;
     overflow: visible;
+    gap: .65rem;
   }
-  .candidates-panel {
-    min-height: 11rem;
+  #workspace-splitter {
+    display: none;
   }
-  .bibtex-panel {
-    min-height: 9rem;
+  .left-pane {
+    block-size: clamp(22rem, 52vh, 34rem);
   }
   .right-pane {
     min-height: 14rem;
+  }
+}
+
+.search-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .3rem .65rem;
+}
+
+#search-basis {
+  flex: 1 1 13rem;
+  color: var(--sb-text-muted);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: .87em;
+}
+
+.search-controls details[open] {
+  flex-basis: 100%;
+}
+
+#custom-query-summary[data-l10n-id="search-bibtex-custom-query-active"] {
+  font-weight: 600;
+  padding: .16rem .55rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, AccentColor 35%, var(--sb-border));
+  background: color-mix(in srgb, AccentColor 10%, Field);
+}
+
+summary {
+  cursor: pointer;
+}
+
+#query-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin-block-start: .35rem;
+}
+
+#query-value {
+  flex: 1 1 10rem;
+  min-inline-size: 0;
+  padding: .32rem .45rem;
+  border: 1px solid var(--sb-border);
+  border-radius: 5px;
+  background-color: Field;
+  color: FieldText;
+}
+
+#query-error {
+  flex-basis: 100%;
+}
+
+#source-issues {
+  margin-block: 0;
+  padding-inline-start: 1.15rem;
+}
+
+#search-error {
+  white-space: pre-wrap;
+}
+
+#operation-error {
+  overflow: auto;
+  max-block-size: 4rem;
+}
+
+#operation-error, #query-error {
+  overflow-wrap: anywhere;
+  padding: .35rem .65rem;
+  font-size: .87em;
+  line-height: 1.4;
+  color: var(--sb-error);
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--sb-error) 42%, transparent);
+  border-inline-start: 3px solid var(--sb-error);
+  background: color-mix(in srgb, var(--sb-error) 9%, Field);
+}
+
+.splitter {
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  user-select: none;
+}
+
+#workspace-splitter {
+  cursor: col-resize;
+}
+
+#bibtex-splitter {
+  cursor: row-resize;
+}
+
+.splitter::before {
+  content: "";
+  background-color: var(--sb-border);
+  border-radius: 3px;
+  inline-size: 2px;
+  block-size: 2.25rem;
+}
+
+#bibtex-splitter::before {
+  inline-size: 2.25rem;
+  block-size: 2px;
+}
+
+.splitter:is(:hover, :focus-visible)::before {
+  background-color: AccentColor;
+}
+
+#candidates[aria-busy="true"] .candidate-item {
+  cursor: wait;
+  border-style: dashed;
+}
+
+#candidate-links {
+  display: flex;
+  gap: .3rem .55rem;
+  flex-wrap: wrap;
+  justify-content: end;
+}
+
+#candidate-links a {
+  color: LinkText;
+  white-space: nowrap;
+  font-size: .9em;
+}
+
+#update-status[data-tone="working"] {
+  border-inline-start-color: AccentColor;
+}
+
+#update-status[data-tone="working"]::before {
+  content: "●";
+  color: AccentColor;
+  margin-inline-end: .45em;
+  animation: sb-pulse 1.4s ease-in-out infinite;
+}
+
+#diff-placeholder {
+  margin: auto;
+}
+
+.diff-row label {
+  cursor: pointer;
+}
+
+.diff-row:has(input:disabled) label,
+.diff-row input:disabled {
+  cursor: default;
+}
+
+.diff-row.detailed:not(.unchecked) .diff-before mark {
+  background-color: color-mix(in srgb, var(--sb-error) 20%, Field);
+  color: inherit;
+}
+
+.diff-row.detailed:not(.unchecked) .diff-after mark {
+  background-color: color-mix(in srgb, var(--sb-success) 24%, Field);
+  color: inherit;
+}
+
+.diff-row.detailed.unchecked mark {
+  background-color: transparent;
+  color: inherit;
+  text-decoration: underline dotted;
+}
+
+.diff-row mark {
+  border-radius: .16em;
+  padding-inline: .08em;
+}
+
+.diff-value-caption {
+  display: none;
+}
+
+.diff-row.collapsed .diff-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+
+.diff-expand {
+  min-block-size: 0;
+  margin-block-start: .25rem;
+  padding: .12rem .35rem;
+  font-size: .88em;
+}
+
+@container (max-width: 31rem) {
+  .diff-row {
+    grid-template-columns: 1.65rem minmax(0, 1fr);
+    gap: .25rem .45rem;
+  }
+
+  .diff-value {
+    grid-column: 2;
+  }
+
+  .diff-value-caption {
+    display: block;
+    font-size: .8em;
+    font-weight: 600;
+    color: var(--sb-text-muted);
+  }
+
+  .diff-header :is(.diff-column-before, .diff-column-after) {
+    position: absolute;
+    clip-path: inset(50%);
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+  }
+}
+
+@media (forced-colors: active) {
+  .candidate-item[aria-selected="true"] {
+    border: 2px solid Highlight;
+  }
+
+  #candidates:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .diff-row mark {
+    text-decoration: underline;
+  }
+
+  .diff-row:is([data-change-kind="added"], [data-change-kind="moved"], [data-change-kind="replaced"], [data-change-kind="type"]):not(.unchecked)
+    .diff-after:not(.diff-empty) {
+    border-color: Highlight;
+  }
+
+  .diff-row:is([data-change-kind="cleared"], [data-change-kind="replaced"]):not(.unchecked) .diff-before:not(.diff-empty) {
+    border-color: CanvasText;
+    border-style: dashed;
+  }
+
+  .diff-row.unchecked .diff-value {
+    border-color: GrayText;
+  }
+}
+
+@media (max-width: 560px), (max-height: 520px) {
+  .header-top, .dialog-footer, .bibtex-panel .panel-header {
+    flex-wrap: wrap;
+  }
+
+  .workspace {
+    min-block-size: 26rem;
   }
 }

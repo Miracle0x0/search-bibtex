@@ -104,6 +104,7 @@ export interface DiffItemTypeChange {
   selectable: boolean;
   selected: boolean;
   isDowngradeToPreprint: boolean;
+  blockedByConflict: boolean;
 }
 
 export interface ExtraIdentifierConflict {
@@ -163,6 +164,7 @@ export interface UndoItemSummary {
   kind: "itemType" | "field" | "creator" | "extra";
   key: string;
   label: string;
+  blockedByType?: boolean;
 }
 
 export interface UndoPlan {
@@ -269,6 +271,22 @@ export function formatCreatorsList(creators: CreatorEntry[]): string {
     .map(c => c.name ? c.name : [c.firstName, c.lastName].filter(Boolean).join(" "))
     .filter(Boolean)
     .join("; ");
+}
+
+const diffFieldOrder = [
+  "title",
+  "publicationTitle", "conferenceName", "proceedingsTitle", "bookTitle", "seriesTitle", "series", "publisher", "institution", "place",
+  "date", "volume", "issue", "pages", "edition", "numPages",
+  "DOI", "ISBN", "ISSN", "url", "repository", "archiveID",
+  "citationKey", "abstractNote", "extra"
+];
+
+export function isDiffTitleField(field: string, beforeType: string, afterType: string, host: HostSchemaAdapter): boolean {
+  return field === "title" || [beforeType, afterType].some(type => host.resolveField(type, "title") === field);
+}
+
+function compareKeys(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function creatorKey(creator: CreatorEntry): string {
@@ -576,7 +594,8 @@ export function diffSnapshots(
           afterLabel: host.getItemTypeLabel(after.itemType),
           selectable: options.itemTypeOption?.selectable ?? true,
           selected: options.itemTypeOption?.selected ?? true,
-          isDowngradeToPreprint: options.itemTypeOption?.isDowngradeToPreprint ?? false
+          isDowngradeToPreprint: options.itemTypeOption?.isDowngradeToPreprint ?? false,
+          blockedByConflict: options.itemTypeOption?.blockedByConflict ?? false
         }
       : undefined;
 
@@ -647,6 +666,13 @@ export function buildUpdatePlan(
 ): UpdatePlan {
   const mode = selection.mode ?? settings.mode;
   const allowItemTypePref = settings.updateItemType;
+  const fieldRanks = new Map(diffFieldOrder.map((field, index) => [field, index]));
+  for (const [index, field] of diffFieldOrder.entries()) {
+    for (const type of [original.itemType, patch.itemType]) {
+      const mapped = host.resolveField(type, field);
+      if (mapped && !fieldRanks.has(mapped)) fieldRanks.set(mapped, index);
+    }
+  }
 
   const isOriginalFormal = !GENERIC_ITEM_TYPES.has(original.itemType);
   const isDowngradeToPreprint = patch.itemType === "preprint" && isOriginalFormal;
@@ -667,11 +693,9 @@ export function buildUpdatePlan(
     }
   }
 
-  let typeSelected = canSuggestTypeChange
+  const typeSelected = canSuggestTypeChange
     ? (selection.updateItemType ?? defaultTypeSelected)
     : false;
-  let blockedByConflict = false;
-
   const computeForType = (targetType: string, isTypeSelected: boolean) => {
     const isSwitchingType = targetType !== original.itemType;
     const migrated = isSwitchingType
@@ -999,9 +1023,14 @@ export function buildUpdatePlan(
         afterLabel: host.getItemTypeLabel(patch.itemType),
         selectable: true,
         selected: false,
-        isDowngradeToPreprint
+        isDowngradeToPreprint,
+        blockedByConflict: false
       };
     }
+
+    diff.fields.sort((a, b) => (fieldRanks.get(a.field) ?? diffFieldOrder.length) -
+      (fieldRanks.get(b.field) ?? diffFieldOrder.length) || compareKeys(a.field, b.field));
+    diff.creators.sort((a, b) => Number(b.role === "author") - Number(a.role === "author") || compareKeys(a.role, b.role));
 
     const hasActualWrite =
       projected.itemType !== original.itemType ||
@@ -1032,28 +1061,22 @@ export function buildUpdatePlan(
     };
   };
 
-  const initialTargetType = typeSelected ? patch.itemType : original.itemType;
-  let result = computeForType(initialTargetType, typeSelected);
-  if (result.typeBlocked && typeSelected) {
-    blockedByConflict = true;
-    typeSelected = false;
-    const blockingConflicts = result.plan.conflicts.filter(c => c.blocksTypeConversion);
-    result = computeForType(original.itemType, false);
-    if (result.plan.itemTypeOption) {
-      result.plan.itemTypeOption.blockedByConflict = true;
-    }
-    for (const conflict of blockingConflicts) {
-      if (!result.plan.conflicts.some(c => c.key === conflict.key && c.blocksTypeConversion)) {
-        result.plan.conflicts.push(conflict);
-      }
-    }
+  const checkPreprintUpgrade = canSuggestTypeChange && original.itemType === "preprint"
+    && patch.itemType !== "preprint" && isArxivRepository(original.fields.repository)
+    && Boolean(original.fields.archiveID?.trim());
+  const proposedType = typeSelected || checkPreprintUpgrade ? computeForType(patch.itemType, true) : undefined;
+  if (typeSelected && proposedType && !proposedType.typeBlocked) return proposedType.plan;
+
+  const { plan } = computeForType(original.itemType, false);
+  if (proposedType?.typeBlocked && plan.itemTypeOption && plan.diff.itemType) {
+    plan.itemTypeOption.blockedByConflict = true;
+    plan.itemTypeOption.selectable = false;
+    plan.diff.itemType.blockedByConflict = true;
+    plan.diff.itemType.selectable = false;
+    plan.conflicts.push(...proposedType.plan.conflicts.filter(c => c.blocksTypeConversion));
   }
 
-  if (blockedByConflict && result.plan.itemTypeOption) {
-    result.plan.itemTypeOption.blockedByConflict = true;
-  }
-
-  return result.plan;
+  return plan;
 }
 
 export function findPlanConflicts(
@@ -1167,7 +1190,7 @@ export function buildUndoPlan(
   if (hadTypeChange) {
     if (current.itemType !== after.itemType) {
       typeRollbackBlocked = true;
-      conflicts.push({ kind: "itemType", key: "itemType", label: host.getItemTypeLabel(before.itemType) });
+      conflicts.push({ kind: "itemType", key: "itemType", label: host.getItemTypeLabel(before.itemType), blockedByType: true });
     } else {
       const dryRun = host.projectItem(current, before.itemType, {});
       // Check if reverting type loses or mutates any externally added/edited field
@@ -1202,7 +1225,7 @@ export function buildUndoPlan(
 
       if (wouldDropExternalData) {
         typeRollbackBlocked = true;
-        conflicts.push({ kind: "itemType", key: "itemType", label: host.getItemTypeLabel(before.itemType) });
+        conflicts.push({ kind: "itemType", key: "itemType", label: host.getItemTypeLabel(before.itemType), blockedByType: true });
       } else {
         targetItemType = before.itemType;
         reverted.push({ kind: "itemType", key: "itemType", label: host.getItemTypeLabel(before.itemType) });
@@ -1228,13 +1251,13 @@ export function buildUndoPlan(
     const currentVal = current.fields[field] ?? "";
 
     if (typeRollbackBlocked && !host.isValidFieldForType(targetItemType, field)) {
-      conflicts.push({ kind: "field", key: field, label: host.getFieldLabel(field) });
+      conflicts.push({ kind: "field", key: field, label: host.getFieldLabel(field), blockedByType: true });
       continue;
     }
     // If typeRollbackBlocked and this field was moved/cleared by forward type switch, skip restoring
     const diffEntry = diff.fields.find(f => f.field === field);
     if (typeRollbackBlocked && diffEntry?.linkedToItemType) {
-      conflicts.push({ kind: "field", key: field, label: host.getFieldLabel(field) });
+      conflicts.push({ kind: "field", key: field, label: host.getFieldLabel(field), blockedByType: true });
       continue;
     }
 
@@ -1261,7 +1284,7 @@ export function buildUndoPlan(
         ? ["DOI"]
         : ["arXiv", "DOI"];
     if (typeRollbackBlocked && extraDiffEntry?.linkedToItemType) {
-      conflicts.push({ kind: "extra", key: "extra:arXiv", label: `${extraLabel} (arXiv)` });
+      conflicts.push({ kind: "extra", key: "extra:arXiv", label: `${extraLabel} (arXiv)`, blockedByType: true });
     }
     for (const key of keysToUndo) {
       const res = revertExtraManagedLine(workingExtra, beforeExtra, afterExtra, key);
@@ -1283,14 +1306,14 @@ export function buildUndoPlan(
   for (const role of changedCreatorRoles) {
     const creatorDiffEntry = diff.creators.find(c => c.role === role);
     if (typeRollbackBlocked && creatorDiffEntry?.linkedToItemType) {
-      conflicts.push({ kind: "creator", key: role, label: host.getCreatorTypeLabel(role) });
+      conflicts.push({ kind: "creator", key: role, label: host.getCreatorTypeLabel(role), blockedByType: true });
       continue;
     }
     const beforeRole = creatorsForRole(before.creators, role);
     const afterRole = creatorsForRole(after.creators, role);
     const currentRole = creatorsForRole(current.creators, role);
     if (!host.isValidCreatorTypeForType(targetItemType, role)) {
-      conflicts.push({ kind: "creator", key: role, label: host.getCreatorTypeLabel(role) });
+      conflicts.push({ kind: "creator", key: role, label: host.getCreatorTypeLabel(role), blockedByType: typeRollbackBlocked });
       continue;
     }
     if (creatorsEqual(currentRole, afterRole)) {

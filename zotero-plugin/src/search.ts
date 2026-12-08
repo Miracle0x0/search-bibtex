@@ -2,9 +2,9 @@ import { usenixArchivePaper } from "../../src/usenix-url.js";
 import { detectPdfTitle } from "../../src/pdf-heading.js";
 import { formatBibtexText, normalizeDoi } from "../../src/bibtex.js";
 import { createSearchSession, fetchJson, fetchText } from "../../src/http.js";
-import { buildTitleMetadataCandidate, extractArxivId, normalizeWhitespace, usenixPdfFrontMatter, usenixPaperUrl, usenixPresentationUrl } from "../../src/queries.js";
+import { buildTitleMetadataCandidate, extractArxivId, extractDoi, normalizeWhitespace, stripArxivVersion, usenixPdfFrontMatter, usenixPaperUrl, usenixPresentationUrl } from "../../src/queries.js";
 import { searchBibtex } from "../../src/search.js";
-import type { PdfMetadataCandidate, SearchSourceError, SourceCredentials } from "../../src/types.js";
+import type { PdfMetadataCandidate, SearchResult, SearchSourceError, SourceCredentials } from "../../src/types.js";
 
 import { defaultSettings, type SearchSettings } from "./settings.js";
 
@@ -66,6 +66,60 @@ function toSourceCredentials(settings: SearchSettings): SourceCredentials | unde
 }
 
 type ReadPdfFirstPage = (attachmentID: number) => Promise<string>;
+type SearchOverride = { kind: "title" | "doi" | "arxiv"; value: string };
+
+export function parseSearchOverride(kind: SearchOverride["kind"], input: string): SearchOverride | undefined {
+  const value = kind === "doi" ? extractDoi(normalizeDoi(input))
+    : kind === "arxiv" ? extractArxivId(input)
+    : normalizeWhitespace(input);
+  return value ? { kind, value } : undefined;
+}
+
+function pathKey(path: string): string | undefined {
+  try {
+    return decodeURIComponent(path).replace(/\/+$/, "").toLowerCase();
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error;
+    return undefined;
+  }
+}
+
+function parseWebUrl(value: string): URL | undefined {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url : undefined;
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return undefined;
+  }
+}
+
+const arxivIdentifier = /^(?:\d{2}(?:0[1-9]|1[0-2])\.\d{4,5}|[a-z]+(?:-[a-z]+)*(?:\.[a-z]{2})?\/\d{2}(?:0[1-9]|1[0-2])\d{3})(?:v[1-9]\d*)?$/i;
+
+export function candidateLinks({ doi, arxivId, url }: Pick<SearchResult, "doi" | "arxivId" | "url">) {
+  const links: Array<{ label?: string; url: string }> = [];
+  const normalizedDoi = normalizeDoi(doi ?? "").trim();
+  const validDoi = /^10\.\d{4,9}\/\S+$/u.test(normalizedDoi) && !/[\\\x00-\x1F\x7F\uD800-\uDFFF]/u.test(normalizedDoi);
+  const doiUrl = validDoi
+    ? new URL(`https://doi.org/${encodeURI(normalizedDoi).replace(/[#?]/g, encodeURIComponent)}`)
+    : undefined;
+  if (doiUrl) links.push({ label: "DOI", url: doiUrl.href });
+  const cleanArxivId = arxivId?.trim().replace(/^arxiv:\s*/i, "").replace(/V(?=\d+$)/, "v");
+  const archiveId = cleanArxivId && arxivIdentifier.test(cleanArxivId) ? cleanArxivId : undefined;
+  if (archiveId) links.push({ label: "arXiv", url: `https://arxiv.org/abs/${archiveId}` });
+  const page = url ? parseWebUrl(url) : undefined;
+  if (!page) return links;
+
+  const pageDoiKey = doiUrl && /^(?:dx\.)?doi\.org$/.test(page.hostname) ? pathKey(page.pathname) : undefined;
+  const sameDoi = doiUrl && pageDoiKey && pageDoiKey === pathKey(doiUrl.pathname);
+  const arxivPath = /^(?:www\.)?arxiv\.org$/.test(page.hostname)
+    && /^\/(?:abs|pdf|html)\/(.+?)\/?$/.exec(page.pathname)?.[1];
+  const pageArxivKey = arxivPath && pathKey(arxivPath);
+  const sameArxiv = archiveId && pageArxivKey &&
+    stripArxivVersion(pageArxivKey.replace(/\.pdf$/, "")) === stripArxivVersion(archiveId).toLowerCase();
+  if (!sameDoi && !sameArxiv) links.push({ url: page.href });
+  return links;
+}
 
 function isFileTitle(title: string | undefined, filename: string | undefined, attachmentUrl: string): boolean {
   if (!title || /^(?:pdf|full text pdf)$/i.test(title) || /\.pdf$/i.test(title)) return true;
@@ -77,16 +131,16 @@ function isFileTitle(title: string | undefined, filename: string | undefined, at
 
 async function readAttachmentHints(
   item: ZoteroItem, metadata: PdfMetadataCandidate, readFirstPage: ReadPdfFirstPage, signal: AbortSignal
-): Promise<void> {
+): Promise<boolean> {
   const pdf = await item.getBestAttachment();
   signal.throwIfAborted();
-  if (!pdf || !pdf.isPDFAttachment()) return;
+  if (!pdf || !pdf.isPDFAttachment()) return false;
   const parentUrl = metadata.url;
   const attachmentUrl = pdf.getField("url");
   const presentation = usenixPresentationUrl(attachmentUrl);
   if (presentation) {
     metadata.url ??= presentation;
-    return;
+    return false;
   }
   // Keep the file's own locator available even if the local copy cannot be read.
   metadata.url ??= usenixPaperUrl(attachmentUrl);
@@ -97,13 +151,16 @@ async function readAttachmentHints(
   if (!hints.venue && isFileTitle(metadata.title, pdf.attachmentFilename, attachmentUrl)) {
     metadata.title = detectPdfTitle(page.split(/\r?\n/)).title ?? metadata.title;
   }
+  return true;
 }
 
 export async function searchItem(
   item: ZoteroItem,
   signal: AbortSignal,
-  { settings = defaultSettings, fetcher, readPdfFirstPage }: {
+  { settings = defaultSettings, fetcher, readPdfFirstPage, override, onMetadata }: {
     settings?: SearchSettings; fetcher?: typeof fetch; readPdfFirstPage?: ReadPdfFirstPage;
+    override?: SearchOverride;
+    onMetadata?: (metadata: PdfMetadataCandidate, readPdf: boolean) => void;
   } = {}
 ) {
   const bridge = (globalThis as { Zotero?: { SearchBibtexHostBridge?: { fetch: typeof fetch; readPdfFirstPage: ReadPdfFirstPage } } })
@@ -111,14 +168,19 @@ export async function searchItem(
   const activeFetcher = fetcher ?? bridge?.fetch ?? fetch;
   const readFirstPage = readPdfFirstPage ?? bridge?.readPdfFirstPage;
   signal.throwIfAborted();
-  const metadata = itemMetadata(item);
+  const metadata = override
+    ? { ...buildTitleMetadataCandidate("", `zotero:item:${item.key}`),
+        [override.kind === "arxiv" ? "arxivId" : override.kind]: override.value }
+    : itemMetadata(item);
+  let readPdf = false;
+  onMetadata?.(metadata, readPdf);
   const attachmentErrors: SearchSourceError[] = [];
   // Archive PDFs may need a printed title to find their migrated record.
   // Modern paper and PDF locators on the parent can be verified directly.
   const archive = usenixArchivePaper(metadata.url);
-  if ((!metadata.url || (archive && /\.pdf$/i.test(archive.path))) && settings.sourcePriority.includes("usenix") && readFirstPage) {
+  if (!override && (!metadata.url || (archive && /\.pdf$/i.test(archive.path))) && settings.sourcePriority.includes("usenix") && readFirstPage) {
     try {
-      await readAttachmentHints(item, metadata, readFirstPage, signal);
+      readPdf = await readAttachmentHints(item, metadata, readFirstPage, signal);
     } catch (error) {
       signal.throwIfAborted();
       const message = `Could not read PDF attachment for USENIX lookup: ${error instanceof Error ? error.message : String(error)}`;
@@ -127,6 +189,7 @@ export async function searchItem(
     }
   }
   signal.throwIfAborted();
+  onMetadata?.(metadata, readPdf);
   const { results, sourceErrors } = await searchBibtex(metadata, {
     preferences: { sourcePriority: settings.sourcePriority, limit: settings.limit },
     timeoutMs: settings.timeoutSeconds * 1000,

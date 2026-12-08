@@ -1,4 +1,8 @@
 const localeFile = "search-bibtex.ftl";
+const preferencesID = "search-bibtex-preferences";
+const menuID = "search-bibtex-item";
+const windowSizePref = "extensions.zotero.search-bibtex.selectorSize";
+const pluginIcon = "chrome://search-bibtex/content/search-bibtex.svg";
 const BIBTEX_TRANSLATOR_ID = "9cb70025-a888-4a29-a210-93ec52da40d4";
 const dialogs = new Map();
 let chromeHandle;
@@ -573,6 +577,14 @@ function createHostBridge() {
   return {
     schema,
     fetch: hostFetch,
+    openPreferences: () => Zotero.Utilities.Internal.openPreferences(preferencesID),
+    openExternalUrl(value) {
+      const url = new URL(value);
+      if (url.protocol !== "https:" && url.protocol !== "http:") {
+        throw new TypeError("Expected an HTTP(S) URL.");
+      }
+      return Zotero.launchURL(url.href);
+    },
     async readPdfFirstPage(attachmentID) {
       const { text } = await Zotero.PDFWorker.getFullText(attachmentID, 1, true);
       return text;
@@ -660,36 +672,47 @@ async function startup({ id, rootURI }) {
   ]);
   Zotero.SearchBibtexHostBridge = createHostBridge();
 
+  const localization = new Localization([localeFile]);
   await Zotero.PreferencePanes.register({
     pluginID: id,
-    id: "search-bibtex-preferences",
+    id: preferencesID,
     src: "content/preferences.xhtml",
-    stylesheets: ["content/preferences.css"],
-    label: "Search BibTeX"
+    stylesheets: ["content/tokens.css", "content/preferences.css"],
+    image: "content/search-bibtex.svg",
+    label: await localization.formatValue("search-bibtex-name")
   });
   for (const window of Zotero.getMainWindows()) onMainWindowLoad({ window });
   Zotero.MenuManager.registerMenu({
-    menuID: "search-bibtex-item",
+    menuID,
     pluginID: id,
     target: "main/library/item",
     menus: [{
       menuType: "menuitem",
       l10nID: "search-bibtex-menu",
+      icon: pluginIcon,
       onShowing(_event, context) {
-        const [item] = context.items;
-        context.setVisible(context.items.length === 1 && item.isRegularItem());
+        context.setVisible(Boolean(searchTarget(context.items)));
       },
       onCommand(event, context) {
-        openSearch(event.target.ownerGlobal, context.items[0]);
+        const item = searchTarget(context.items);
+        if (item) openSearch(event.target.ownerGlobal, item);
       }
     }]
   });
 }
 
+function searchTarget(items) {
+  if (items.length !== 1) return undefined;
+  const [item] = items;
+  if (item.isRegularItem()) return item;
+  if (item.isPDFAttachment() && item.parentItem?.isRegularItem()) return item.parentItem;
+  return undefined;
+}
+
 function openSearch(owner, item) {
   const current = dialogs.get(owner);
   if (current && !current.window.closed) {
-    if (current.itemID === item.id) {
+    if (current.itemID === item.id || current.transaction) {
       current.window.focus();
       return;
     }
@@ -700,17 +723,38 @@ function openSearch(owner, item) {
   if (!hostBridge) {
     throw new Error("Search BibTeX host bridge is not initialized.");
   }
-  const window = owner.openDialog("chrome://search-bibtex/content/selector.xhtml", "",
-    "chrome,centerscreen,resizable,width=1120,height=740", {
+  let savedSize = Zotero.Prefs.get(windowSizePref, true);
+  const saved = /^(\d+)x(\d+)$/.exec(String(savedSize));
+  // openDialog takes inner dimensions, so leave room for native window chrome.
+  const width = Math.min(Math.max(520, saved ? Number(saved[1]) : 1120), owner.screen.availWidth - 32);
+  const height = Math.min(Math.max(400, saved ? Number(saved[2]) : 740), owner.screen.availHeight - 64);
+  const entry = { itemID: item.id };
+  entry.window = owner.openDialog("chrome://search-bibtex/content/selector.xhtml", "",
+    `chrome,centerscreen,resizable,width=${width},height=${height}`, {
       item,
       prefs: Zotero.Prefs,
       copy: text => Zotero.Utilities.Internal.copyTextToClipboard(text),
       hostBridge,
+      saveSize(width, height) {
+        const size = `${width}x${height}`;
+        if (size !== savedSize) {
+          Zotero.Prefs.set(windowSizePref, size, true);
+          savedSize = size;
+        }
+      },
+      onBusyChange(busy) {
+        if (busy) {
+          entry.transaction ??= Promise.withResolvers();
+        } else {
+          entry.transaction?.resolve();
+          entry.transaction = undefined;
+        }
+      },
       onClose(closed) {
         if (dialogs.get(owner)?.window === closed) dialogs.delete(owner);
       }
     });
-  dialogs.set(owner, { itemID: item.id, window });
+  dialogs.set(owner, entry);
 }
 
 function onMainWindowLoad({ window }) {
@@ -718,17 +762,26 @@ function onMainWindowLoad({ window }) {
 }
 
 function onMainWindowUnload({ window }) {
-  dialogs.get(window)?.window.close();
+  const entry = dialogs.get(window);
+  if (entry) void closeSelector(entry);
   dialogs.delete(window);
 }
 
-function shutdown(_data, reason) {
+async function closeSelector(entry) {
+  if (entry.transaction) await entry.transaction.promise;
+  if (!entry.window.closed) entry.window.close();
+}
+
+async function shutdown(_data, reason) {
   if (reason === APP_SHUTDOWN) return;
-  for (const { window } of dialogs.values()) window.close();
+  await Promise.all([...dialogs.values()].map(closeSelector));
   dialogs.clear();
   delete Zotero.SearchBibtexHostBridge;
+  Zotero.MenuManager.unregisterMenu(menuID);
   for (const window of Zotero.getMainWindows()) {
     window.document.querySelector(`link[href="${localeFile}"]`)?.remove();
+    // Zotero 8.0 leaves the rendered context menu in place until the next popup rebuild.
+    window.document.querySelector('[data-l10n-id="search-bibtex-menu"]')?.remove();
   }
   chromeHandle.destruct();
 }

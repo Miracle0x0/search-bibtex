@@ -1,54 +1,89 @@
 <?xml version="1.0"?>
 <html xmlns="http://www.w3.org/1999/xhtml">
   <head>
-    <title>Search BibTeX</title>
+    <title data-l10n-id="search-bibtex-name"></title>
     <link rel="localization" href="search-bibtex.ftl"/>
+    <link rel="stylesheet" href="tokens.css"/>
     <link rel="stylesheet" href="selector.css"/>
     <script type="module" src="selector.mjs"></script>
   </head>
-  <body>
+  <body class="search-bibtex-selector">
     <header class="dialog-header">
       <div class="header-top">
-        <h1 id="title"></h1>
-        <p id="status" role="status" data-tone="searching" data-l10n-id="search-bibtex-searching"></p>
+        <h1 id="title" data-l10n-id="search-bibtex-unnamed-item"></h1>
+        <p id="status" role="status" tabindex="-1" data-tone="searching" data-l10n-id="search-bibtex-searching"></p>
       </div>
-      <p id="issues" role="alert" hidden="hidden"></p>
+      <div class="search-controls">
+        <p id="search-basis"></p>
+        <button id="retry" disabled="disabled" data-l10n-id="search-bibtex-retry"></button>
+        <button id="reset-query" hidden="hidden" data-l10n-id="search-bibtex-reset-query"></button>
+        <details id="custom-search">
+          <summary id="custom-query-summary" data-l10n-id="search-bibtex-custom-search"></summary>
+          <form id="query-form" novalidate="novalidate">
+            <select id="query-kind" data-l10n-id="search-bibtex-query-kind">
+              <option value="title" data-l10n-id="search-bibtex-query-title"></option>
+              <option value="doi">DOI</option>
+              <option value="arxiv">arXiv</option>
+            </select>
+            <input id="query-value" type="search" data-l10n-id="search-bibtex-query-value"/>
+            <button type="submit" data-l10n-id="search-bibtex-search"></button>
+            <p id="query-error" role="alert" hidden="hidden"></p>
+          </form>
+        </details>
+      </div>
+      <div id="issue-row" hidden="hidden">
+        <details id="issues">
+          <summary id="issues-summary"></summary>
+          <div class="issue-details">
+            <ul id="source-issues"></ul>
+            <p id="search-error" role="alert" hidden="hidden"></p>
+          </div>
+        </details>
+        <button id="open-settings" hidden="hidden" data-l10n-id="search-bibtex-open-settings"></button>
+      </div>
+      <p id="issues-announcement" role="status" class="visually-hidden"></p>
+      <p id="operation-error" role="alert" hidden="hidden"></p>
     </header>
     <main class="workspace">
       <section class="left-pane">
-        <section class="panel candidates-panel">
+        <section id="candidates-panel" class="panel candidates-panel">
           <div class="panel-header">
             <span id="candidates-label" data-l10n-id="search-bibtex-candidates"></span>
             <span id="candidates-count" class="panel-meta"></span>
           </div>
-          <div id="candidates" role="listbox" tabindex="0" aria-labelledby="candidates-label" aria-disabled="true"></div>
+          <p id="candidate-placeholder" class="candidate-placeholder"></p>
+          <div id="candidates" role="listbox" tabindex="-1" aria-labelledby="candidates-label" aria-disabled="true"></div>
         </section>
+        <div id="bibtex-splitter" class="splitter" role="separator" tabindex="0" aria-orientation="horizontal" aria-controls="candidates-panel" data-l10n-id="search-bibtex-bibtex-splitter"></div>
         <section class="panel bibtex-panel">
           <div class="panel-header">
-            <label for="bibtex">BibTeX</label>
+            <label for="bibtex" data-l10n-id="search-bibtex-bibtex"></label>
+            <div id="candidate-links"></div>
           </div>
-          <textarea id="bibtex" readonly="readonly" spellcheck="false"></textarea>
+          <textarea id="bibtex" readonly="readonly" spellcheck="false" data-l10n-id="search-bibtex-bibtex-placeholder"></textarea>
         </section>
       </section>
+      <div id="workspace-splitter" class="splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="update-preview" data-l10n-id="search-bibtex-workspace-splitter"></div>
       <section id="update-preview" class="panel right-pane">
         <div class="panel-header update-header">
-          <span data-l10n-id="search-bibtex-update-preview-heading"></span>
-          <select id="update-mode" disabled="disabled">
+          <span id="update-heading" data-l10n-id="search-bibtex-update-preview-heading"></span>
+          <select id="update-mode" disabled="disabled" data-l10n-id="search-bibtex-update-mode-picker">
             <option value="overwrite" data-l10n-id="search-bibtex-update-mode-overwrite"></option>
             <option value="fill-empty" data-l10n-id="search-bibtex-update-mode-fill-empty"></option>
           </select>
         </div>
         <p id="update-status" role="status"></p>
         <div id="update-conflicts" role="alert" hidden="hidden"></div>
+        <p id="diff-placeholder" class="diff-empty-list" data-l10n-id="search-bibtex-update-placeholder"></p>
         <div id="diff-list"></div>
       </section>
     </main>
     <footer class="dialog-footer">
       <button id="close" data-l10n-id="search-bibtex-close"></button>
       <div class="footer-actions">
-        <button id="copy" disabled="disabled" data-l10n-id="search-bibtex-copy"></button>
-        <button id="undo-update" disabled="disabled" data-l10n-id="search-bibtex-undo-update"></button>
-        <button id="apply-update" class="primary" disabled="disabled" data-l10n-id="search-bibtex-apply-update"></button>
+        <button id="copy" disabled="disabled"></button>
+        <button id="undo-update" disabled="disabled"></button>
+        <button id="apply-update" class="primary" disabled="disabled"></button>
       </div>
     </footer>
   </body>

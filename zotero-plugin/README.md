@@ -18,31 +18,33 @@ Language: [中文](#中文) | [English](#english)
 
 ### 使用方式
 
-在文献库中右键点击任意单个普通书目条目，选择 **搜索 BibTeX…**。插件会自动读取该条目的标题、作者、年份、会议信息、USENIX 论文页 URL、DOI 和现代格式的 arXiv 编号，并按设置中的来源顺序检索。启用 USENIX 时，父条目的官方论文页或受支持的 PDF 直链优先。缺少论文链接时，插件会读取 Zotero 首选 PDF 附件的 URL，或从本地 PDF 首页提取论文页链接。遇到无封面的 PDF，若父条目标题为空或只是文件名，检索会使用首页印刷标题。选用 USENIX 结果更新时，URL 字段使用实际取得 BibTeX 的公开论文页。
+在文献库中右键点击单个普通书目条目或其 PDF 子附件，选择 **搜索 BibTeX…**。更新会写入书目条目。插件会自动读取该条目的标题、作者、年份、会议信息、USENIX 论文页 URL、DOI 和现代格式的 arXiv 编号，并按设置中的来源顺序检索。启用 USENIX 时，父条目的官方论文页或受支持的 PDF 直链优先。缺少论文链接时，插件会读取 Zotero 首选 PDF 附件的 URL，或从本地 PDF 首页提取论文页链接。遇到无封面的 PDF，若父条目标题为空或只是文件名，检索会使用首页印刷标题。选用 USENIX 结果更新时，URL 字段使用实际取得 BibTeX 的公开论文页。
 
-检索窗口采用左右双栏设计：
+检索窗口可拖动分隔条调整面板大小，并记住分栏位置。窄窗口中，面板改为上下排列。
 
-- **左栏（候选列表与 BibTeX 预览）**：按匹配度展示候选条目，包含标题、来源徽标、匹配分、年份、刊物、作者以及 DOI / arXiv 标识，下方同步显示完整 BibTeX。可以用鼠标点击、拖拽或键盘方向键、`Home`、`End`、`PageUp`、`PageDown` 切换候选。
-- **右栏（条目变更预览）**：逐字段对比选中候选与当前 Zotero 条目的差异。你可以随时切换「更新已有并补全缺失」或「仅补全空白字段」，按需勾选单个字段或创作者角色，并查看条目类型变更（例如从预印本转为会议论文）带来的字段迁移。
+- **左栏（候选列表与 BibTeX 预览）**：按匹配度展示候选条目，包含标题、来源徽标、匹配分、年份、刊物、作者以及 DOI / arXiv 标识，下方同步显示完整 BibTeX，并提供 DOI、arXiv 或论文页链接。将鼠标移到匹配分上可查看各项得分与命中方式。可以用鼠标点击、拖拽或键盘方向键、`Home`、`End`、`PageUp`、`PageDown` 切换候选。
+- **右栏（条目变更预览）**：逐字段对比选中候选与当前 Zotero 条目的差异。你可以随时切换「更新已有并补全缺失」或「仅补全空白字段」，可以批量勾选或逐项选择字段和创作者角色，展开长文本，核对高亮差异和类型转换带来的字段迁移。降为预印本需要单独勾选。
 
-确认无误后：
+确认后可执行以下操作。
 
 - 点击 **更新条目**：在 Zotero 事务中写入你勾选的变更。原有附件、PDF 标注、笔记、标签、分类、关联条目以及 `Extra` 中的非书目内容都会完整保留。
 - 点击 **撤销更新**：写入后窗口会保持打开，方便核对结果。如果后悔了可以直接撤销本次修改；若期间部分字段被外部改动，撤销时只会恢复未冲突的字段。
 - 点击 **复制 BibTeX**：复制预览区中的完整 BibTeX 文本。
 
-关闭窗口会自动取消尚未完成的网络请求。如果某个书目来源触发限流（HTTP 429）、返回异常状态码或拦截验证页，窗口会保留清晰的源错误提示，同时继续展示其他正常来源或降级生成的 BibTeX，不会打断整个检索流程。
+焦点在候选列表时，按 `Enter` 或在没有选中文字时按 `Ctrl/Cmd+C` 可复制 BibTeX。焦点在查询表单外时，`Ctrl/Cmd+Enter` 应用当前勾选的变更。`Ctrl/Cmd+Z` 在编辑控件外撤销上次更新。`Escape` 优先收起打开的下拉列表，随后可折叠当前聚焦的展开区或关闭窗口。
+
+更新和撤销期间，检索窗口会保持打开。关闭窗口会取消尚未完成的检索。页面顶部显示检索依据，可以重新检索，或临时输入标题、DOI 或 arXiv 编号。自定义查询生效时，可点击 **恢复条目检索** 清除覆盖条件并立即检索。来源警告可展开查看，遇到限流或凭证问题时可直接打开插件设置。
 
 ### 插件设置
 
-打开 **设置 → Search BibTeX**，可以按习惯自定义：
+打开 **设置 → 搜索 BibTeX** 即可调整以下选项。
 
-- **检索来源与优先级**：勾选需要启用的来源，通过 **上移** / **下移** 调整优先顺序（越靠前的来源排序加分越高）。默认启用前六个来源；配置好 API Key 后可勾选启用 Semantic Scholar。
-- **API 密钥与礼貌池配置**：可选填写 OpenAlex API Key、Semantic Scholar API Key、Crossref 礼貌池邮箱及 Crossref Plus Token（仅保存在本地 Zotero 首选项中；其中 API Key 与 Token 默认以密码框遮蔽并支持切换明文显示，联系邮箱以明文显示）。
-- **检索参数**：设置最大候选数、超时秒数，以及是否并行请求各来源。
+- **检索来源与优先级**：勾选需要启用的来源，拖动来源序号或使用 **上移** / **下移** 调整优先顺序（越靠前的来源排序加分越高）。默认启用前六个来源；配置好 API Key 后可勾选启用 Semantic Scholar。
+- **API 密钥与礼貌池配置**：OpenAlex API Key、Semantic Scholar API Key、Crossref 礼貌池邮箱及 Crossref Plus Token 仅保存在本地 Zotero 首选项中。API Key 和 Token 默认遮蔽，可单独或一并显示。每个字段都有清空按钮和对应服务的帮助链接。
+- **检索参数**：设置最大候选数（1–50）、超时（1–300 秒），以及是否并行请求各来源。
 - **默认更新行为**：配置默认更新模式、是否允许更新条目类型，以及是否同步更新引用键（Citation Key）。
 
-点击 **保存设置** 后，新配置会在下一次打开检索窗口时生效。点击 **恢复默认设置** 可一键还原默认来源（USENIX、DBLP、arXiv、Crossref、OpenAlex、DOI）、10 条候选、30 秒超时、并行检索、清空凭证配置以及默认的条目更新选项。
+设置页底部会提示未保存的更改。点击 **保存设置** 后，新配置会在下次检索时生效。确认 **恢复默认设置** 后，插件恢复默认来源（USENIX、DBLP、arXiv、Crossref、OpenAlex、DOI）、10 条候选、30 秒超时、并行检索和默认的条目更新选项，同时清除凭证与联系邮箱。
 
 ## 构建
 
@@ -91,31 +93,33 @@ Download the prebuilt `search-bibtex.xpi` from the versioned GitHub Releases, or
 
 ### Usage
 
-Right-click any single regular item in your library and choose **Search BibTeX…**. The plugin reads the item's title, authors, year, conference, USENIX presentation URL, DOI, and modern arXiv ID, then queries your enabled sources in priority order. With USENIX enabled, the parent item’s official paper page or supported PDF URL takes priority. When the parent has no paper link, the plugin checks the preferred PDF attachment’s URL and reads its first page if needed. For papers without a cover, an empty or filename-only item title can be resolved from the printed heading. Applying a USENIX result uses the public paper page for the item URL.
+Right-click a regular item or its child PDF attachment and choose **Search BibTeX…**. Updates apply to the bibliographic item. The plugin reads the item's title, authors, year, conference, USENIX presentation URL, DOI, and modern arXiv ID, then queries your enabled sources in priority order. With USENIX enabled, the parent item’s official paper page or supported PDF URL takes priority. When the parent has no paper link, the plugin checks the preferred PDF attachment’s URL and reads its first page if needed. For papers without a cover, an empty or filename-only item title can be resolved from the printed heading. Applying a USENIX result uses the public paper page for the item URL.
 
-The dialog is split into two columns:
+Drag the dividers to resize the panes. The selector remembers their positions and stacks the panes in narrow windows.
 
-- **Left column (candidates and BibTeX preview)**: shows ranked matches with title, source badge, score, year, venue, authors, and DOI/arXiv tags, paired with the formatted BibTeX preview below. Navigate with the mouse (click or drag) or keyboard (`Up`/`Down`, `Home`/`End`, `PageUp`/`PageDown`).
-- **Right column (item changes preview)**: compares the selected candidate against your current Zotero item field by field. Switch between **Overwrite existing and fill missing** and **Fill empty fields only**, toggle individual fields or creator roles, and review any linked changes triggered by an item-type update (such as upgrading a preprint to a conference paper).
+- **Left column (candidates and BibTeX preview)**: shows ranked matches with title, source badge, score, year, venue, authors, and DOI/arXiv tags, paired with the formatted BibTeX preview and links to verify the paper. Hover over a score to see how it was calculated and which query matched. Navigate with the mouse (click or drag) or keyboard (`Up`/`Down`, `Home`/`End`, `PageUp`/`PageDown`).
+- **Right column (item changes preview)**: compares the selected candidate against your current Zotero item field by field. Switch between **Overwrite existing and fill missing** and **Fill empty fields only**, select fields and creator roles individually or in bulk, and expand long values to review highlighted differences and changes linked to the item type. Downgrading to preprint requires its own checkbox.
 
-From there, you can:
+Once you have reviewed the changes, use these actions.
 
 - Click **Update item** to apply the checked changes inside a Zotero transaction. Existing attachments, annotations, notes, tags, collections, relations, and non-bibliographic `Extra` lines are preserved.
 - Click **Undo update** if you change your mind—the dialog stays open after saving so you can inspect the result. If some fields were edited elsewhere in the meantime, undo reverts only the unconflicted fields.
 - Click **Copy BibTeX** to copy the full preview text to your clipboard.
 
-Closing the window cancels any in-flight requests. If a source responds with HTTP 429, a non-200 status, or an HTML bot-challenge page, the dialog surfaces a warning for that source while still showing results from the remaining sources or structured BibTeX fallbacks.
+In the candidate list, press `Enter` or use `Ctrl/Cmd+C` when no text is selected to copy BibTeX. Use `Ctrl/Cmd+Enter` outside the query form to apply the checked changes. Use `Ctrl/Cmd+Z` outside editable controls to undo the last update. `Escape` dismisses an open dropdown first, then collapses the focused expanded section or closes the window.
+
+The selector stays open while an update or undo is in progress. Closing it cancels any active search. The header shows the search basis and lets you retry or temporarily enter a title, DOI, or arXiv ID. While a custom query is active, choose **Search from item** to clear it and run a search using the item's metadata. Expand source warnings for details, and open plugin settings directly for rate-limit or credential issues.
 
 ### Settings
 
-Open **Settings → Search BibTeX** to configure:
+Open **Settings → Search BibTeX** to configure these options.
 
-- **Sources and priority**: enable or disable sources and reorder them with **Move up** / **Move down** (higher entries earn a higher source score). The first six sources are enabled by default; enable Semantic Scholar after configuring an API key below.
-- **API credentials & polite pool**: optionally store an OpenAlex API key, Semantic Scholar API key, Crossref polite-pool email, and Crossref Plus API token in local Zotero preferences (API keys and tokens are masked by default with a show/hide toggle; the contact email is displayed in plain text).
-- **Search behavior**: adjust the maximum result count, timeout in seconds, and parallel vs. serial fetching.
+- **Sources and priority**: enable or disable sources and reorder them by dragging their ranks or using **Move up** / **Move down** (higher entries earn a higher source score). The first six sources are enabled by default; enable Semantic Scholar after configuring an API key below.
+- **API credentials & polite pool**: Zotero stores your OpenAlex API key, Semantic Scholar API key, Crossref polite-pool email, and Crossref Plus API token locally. Show or hide keys and tokens individually or together. Each field has a clear button and a link to the service's help page.
+- **Search behavior**: adjust the maximum result count (1–50), timeout (1–300 seconds), and parallel or serial fetching.
 - **Default item-update options**: choose the default update mode, whether item types may be changed, and whether the Citation Key should also be updated.
 
-Click **Save settings** to apply your preferences to future searches, or **Restore defaults** to reset to the six default sources (USENIX, DBLP, arXiv, Crossref, OpenAlex, DOI), 10 results, a 30-second timeout, parallel search, cleared credentials, and the default update options.
+The action bar indicates unsaved edits. Click **Save settings** to apply them to the next search. Confirm **Restore defaults** to restore the six default sources (USENIX, DBLP, arXiv, Crossref, OpenAlex, DOI), 10 results, a 30-second timeout, parallel search, and the default update options. This also clears saved credentials and the contact email.
 
 ### Build from Source
 

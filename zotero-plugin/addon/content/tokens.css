@@ -1,0 +1,105 @@
+#search-bibtex-settings,
+.search-bibtex-selector {
+  --sb-border: light-dark(
+    color-mix(in srgb, CanvasText 15%, transparent),
+    color-mix(in srgb, CanvasText 18%, transparent)
+  );
+  --sb-border-soft: light-dark(
+    color-mix(in srgb, CanvasText 9%, transparent),
+    color-mix(in srgb, CanvasText 12%, transparent)
+  );
+  --sb-surface: light-dark(
+    color-mix(in srgb, CanvasText 2.5%, Field),
+    color-mix(in srgb, CanvasText 5%, Field)
+  );
+  --sb-text-muted: light-dark(
+    color-mix(in srgb, CanvasText 62%, Canvas),
+    color-mix(in srgb, CanvasText 66%, Canvas)
+  );
+  --sb-warn: light-dark(#b45309, #fbbf24);
+  --sb-error: light-dark(#b91c1c, #f87171);
+  --sb-success: light-dark(#15803d, #4ade80);
+}
+
+:where(.search-bibtex-selector, #search-bibtex-settings) :is(button, select, input, textarea, a, summary, [role="separator"]):focus-visible {
+  outline: 2px solid AccentColor;
+  outline-offset: 1px;
+}
+
+:where(.search-bibtex-selector, #search-bibtex-settings) button {
+  padding: .34rem .88rem;
+  border-radius: 6px;
+  border: 1px solid var(--sb-border);
+  background-color: Field;
+  color: FieldText;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
+}
+
+:where(.search-bibtex-selector, #search-bibtex-settings) button:hover:not(:disabled) {
+  background-color: color-mix(in srgb, AccentColor 9%, Field);
+  border-color: color-mix(in srgb, AccentColor 42%, var(--sb-border));
+}
+
+:where(.search-bibtex-selector, #search-bibtex-settings) button:active:not(:disabled) {
+  transform: translateY(.5px);
+}
+
+:where(.search-bibtex-selector, #search-bibtex-settings) button:disabled {
+  opacity: .46;
+  cursor: default;
+}
+
+:where(.search-bibtex-selector, #search-bibtex-settings) button.primary {
+  background-color: AccentColor;
+  color: AccentColorText;
+  border-color: AccentColor;
+  font-weight: 600;
+}
+
+:where(.search-bibtex-selector, #search-bibtex-settings) button.primary:hover:not(:disabled) {
+  background-color: AccentColor;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, AccentColorText 60%, transparent),
+    0 1px 4px color-mix(in srgb, AccentColor 40%, transparent);
+  border-color: AccentColor;
+}
+
+:where(.search-bibtex-selector, #search-bibtex-settings) [hidden] {
+  display: none !important;
+}
+
+@media (forced-colors: active) {
+  :where(.search-bibtex-selector, #search-bibtex-settings) button.primary:not(:disabled) {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background-color: Highlight;
+    border-color: Highlight;
+  }
+
+  :where(.search-bibtex-selector, #search-bibtex-settings) button.primary:disabled {
+    color: GrayText;
+    background-color: ButtonFace;
+    border-color: ButtonBorder;
+    opacity: 1;
+  }
+
+  :where(.search-bibtex-selector, #search-bibtex-settings) button.primary:hover:not(:disabled) {
+    background-color: Highlight;
+    border-color: HighlightText;
+    box-shadow: 0 0 0 1px Highlight;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(.search-bibtex-selector, #search-bibtex-settings) *,
+  :where(.search-bibtex-selector, #search-bibtex-settings) *::before,
+  :where(.search-bibtex-selector, #search-bibtex-settings) *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+
+  :where(.search-bibtex-selector, #search-bibtex-settings) button:active:not(:disabled) {
+    transform: none;
+  }
+}

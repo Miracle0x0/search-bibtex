@@ -141,6 +141,27 @@ function makeResult(overrides: Partial<SearchResult> = {}): SearchResult {
 describe("Zotero item update planner", () => {
   const host = createMockSchema();
 
+  it("keeps fields and creator roles in semantic order when their checkboxes change", () => {
+    const original: ItemSnapshot = {
+      itemType: "journalArticle",
+      fields: { abstractNote: "Old abstract", DOI: "10.1000/old", title: "Old title" },
+      creators: [{ creatorType: "editor", name: "Old editor" }]
+    };
+    const patch = normalizeCandidatePatch({
+      itemType: "journalArticle",
+      fields: { abstractNote: "New abstract", volume: "2", title: "New title", publicationTitle: "Journal" },
+      creators: [{ creatorType: "editor", name: "New editor" }, { creatorType: "author", name: "New author" }]
+    }, makeResult({ doi: "10.1000/new" }), "@article{k}");
+    const first = buildUpdatePlan(original, patch, host).diff;
+    const toggled = buildUpdatePlan(original, patch, host, defaultUpdateSettings, {
+      selectedFields: { title: false, volume: false },
+      selectedCreatorRoles: { author: false }
+    }).diff;
+    expect(first.fields.map(({ field }) => field)).toEqual(["title", "publicationTitle", "volume", "DOI", "abstractNote"]);
+    expect(toggled.fields.map(({ field }) => field)).toEqual(first.fields.map(({ field }) => field));
+    expect(toggled.creators.map(({ role, selected }) => [role, selected])).toEqual([["author", false], ["editor", true]]);
+  });
+
   it("uses the verified USENIX landing page when the BibTeX contains an internal URL", () => {
     const url = "https://www.usenix.org/conference/osdi12/technical-sessions/presentation/corbett";
     const parsed = { itemType: "conferencePaper", fields: { url: "http://web/conference/osdi12/technical-sessions/presentation/corbett" }, creators: [] };
@@ -495,7 +516,10 @@ describe("Zotero item update planner", () => {
     const blockedPlan = buildUpdatePlan(blockedPreprint, patchConf, host, defaultUpdateSettings);
     expect(blockedPlan.effectiveItemType).toBe("preprint");
     expect(blockedPlan.itemTypeOption?.blockedByConflict).toBe(true);
+    expect(blockedPlan.diff.itemType).toMatchObject({ blockedByConflict: true, selectable: false, selected: false });
     expect(blockedPlan.conflicts.some(c => c.blocksTypeConversion)).toBe(true);
+    const blockedWhileUnchecked = buildUpdatePlan(blockedPreprint, patchConf, host, defaultUpdateSettings, { updateItemType: false });
+    expect(blockedWhileUnchecked.diff.itemType).toEqual(blockedPlan.diff.itemType);
 
     // Non-arXiv repository archiveID is never labeled arXiv:
     const zenodoPreprint: ItemSnapshot = {

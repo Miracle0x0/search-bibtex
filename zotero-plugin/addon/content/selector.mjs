@@ -1,8 +1,13 @@
-import { formatBibtexText, searchItem } from "./search.mjs";
+import { candidateLinks, formatBibtexText, parseSearchOverride, searchItem } from "./search.mjs";
 import { readSettings } from "./settings.mjs";
 import { buildUpdatePlan, normalizeCandidatePatch } from "./update.mjs";
 
-const { item, prefs, copy, hostBridge, onClose } = window.arguments[0];
+import { bindCandidateDrag } from "./candidate-drag.mjs";
+import { canToggleTypeInBulk, renderDiff } from "./diff-view.mjs";
+import { sourceLabel } from "./sources.mjs";
+import { installSplitter } from "./splitter.mjs";
+
+const { item, prefs, copy, hostBridge, saveSize, onBusyChange, onClose } = window.arguments[0];
 const controller = new AbortController();
 const titleHeading = document.getElementById("title");
 const list = document.getElementById("candidates");
@@ -17,6 +22,29 @@ const updateConflicts = document.getElementById("update-conflicts");
 const diffList = document.getElementById("diff-list");
 const status = document.getElementById("status");
 const issues = document.getElementById("issues");
+const operationError = document.getElementById("operation-error");
+const diffPlaceholder = document.getElementById("diff-placeholder");
+const retryButton = document.getElementById("retry");
+const resetQueryButton = document.getElementById("reset-query");
+const customSearch = document.getElementById("custom-search");
+const settingsButton = document.getElementById("open-settings");
+const closeButton = document.getElementById("close");
+const queryForm = document.getElementById("query-form");
+const queryInput = document.getElementById("query-value");
+const queryKind = document.getElementById("query-kind");
+const queryError = document.getElementById("query-error");
+const searchBasis = document.getElementById("search-basis");
+const optionLinks = document.getElementById("candidate-links");
+const expandedRows = new Set();
+const modifier = navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl";
+let results = [];
+let options = [];
+let searching = false;
+let searchOverride;
+let previewTimer;
+let copyTimer;
+let sizeTimer;
+let resizedSize;
 
 let settings;
 let previewRequestSeq = 0;
@@ -34,37 +62,62 @@ let selectionState = {
   selectedCreatorRoles: {}
 };
 
-const SOURCE_LABELS = {
-  usenix: "USENIX",
-  dblp: "DBLP",
-  arxiv: "arXiv",
-  crossref: "Crossref",
-  openalex: "OpenAlex",
-  doi: "DOI",
-  "semantic-scholar": "Semantic Scholar"
-};
-
-const LINKED_REASON_L10N = {
-  moved: "search-bibtex-diff-linked-moved",
-  cleared: "search-bibtex-diff-linked-cleared",
-  "role-remapped": "search-bibtex-diff-linked-role",
-  "arxiv-preserved": "search-bibtex-diff-linked-arxiv-preserved",
-  "publisher-cleared": "search-bibtex-diff-linked-publisher-cleared"
-};
-
 window.addEventListener("unload", () => {
-  lastCommit = undefined;
   controller.abort();
+  clearTimeout(previewTimer);
+  clearTimeout(copyTimer);
+  clearTimeout(sizeTimer);
+  saveResizedSize();
   onClose(window);
 }, { once: true });
-document.getElementById("close").addEventListener("click", () => window.close());
-window.addEventListener("keydown", event => {
-  if (event.key === "Escape") window.close();
+
+function saveResizedSize() {
+  if (!resizedSize) return;
+  saveSize(...resizedSize);
+  resizedSize = undefined;
+}
+
+window.addEventListener("resize", () => {
+  const { innerWidth, innerHeight, windowState, STATE_NORMAL } = window;
+  if (windowState !== STATE_NORMAL) return;
+  resizedSize = [innerWidth, innerHeight];
+  clearTimeout(sizeTimer);
+  sizeTimer = setTimeout(saveResizedSize, 150);
 });
 
-function showError(message) {
-  issues.hidden = false;
-  issues.textContent = message;
+function closeDialog() {
+  if (!busy) window.close();
+}
+
+closeButton.addEventListener("click", closeDialog);
+for (const type of ["close", "DOMWindowClose"]) {
+  window.addEventListener(type, event => {
+    if (busy) event.preventDefault();
+  });
+}
+
+function setOperationError(message = "") {
+  operationError.hidden = !message;
+  operationError.textContent = message;
+}
+
+function updateTitle(snapshot) {
+  const schema = hostBridge.schema;
+  const mapped = snapshot && schema.resolveField(snapshot.itemType, "title");
+  const value = snapshot
+    ? snapshot.fields[mapped] || snapshot.fields.DOI || snapshot.fields.archiveID || snapshot.fields.url
+    : item.getField("title", false, true) || item.getField("DOI") || item.getField("archiveID") || item.getField("url");
+  const windowTitle = document.querySelector("title");
+  if (value) {
+    titleHeading.removeAttribute("data-l10n-id");
+    titleHeading.textContent = value;
+    titleHeading.title = value;
+    document.l10n.setAttributes(windowTitle, "search-bibtex-window-item", { item: value });
+  } else {
+    titleHeading.removeAttribute("title");
+    document.l10n.setAttributes(titleHeading, "search-bibtex-unnamed-item");
+    document.l10n.setAttributes(windowTitle, "search-bibtex-name");
+  }
 }
 
 function setSearchStatus(l10nId, tone, args) {
@@ -86,190 +139,90 @@ function setUpdateStatus(l10nId, args, tone = "neutral") {
 }
 
 function syncActionButtons() {
-  const hasReadyChanges = Boolean(
-    !busy &&
-    currentPlan &&
-    currentCandidateIndex === selectedCandidateIndex &&
-    currentPlan.diff.hasChanges
-  );
-  applyButton.disabled = !hasReadyChanges;
-  undoButton.disabled = busy || !lastCommit;
+  const changes = currentPlan ? countSelectedChanges(currentPlan.diff) : 0;
+  applyButton.disabled = busy || !currentPlan?.diff.hasChanges || currentCandidateIndex !== selectedCandidateIndex;
+  document.l10n.setAttributes(applyButton, "search-bibtex-apply-update", { count: changes, modifier });
+  undoButton.disabled = busy || searching || !lastCommit;
+  document.l10n.setAttributes(undoButton, lastCommit ? "search-bibtex-undo-context" : "search-bibtex-undo-update", {
+    modifier, count: lastCommit?.count ?? 0, source: lastCommit?.source ?? ""
+  });
+  copyButton.disabled = !preview.value || busy;
+  retryButton.disabled = busy || searching;
+  resetQueryButton.disabled = busy || searching;
+  for (const control of queryForm.elements) control.disabled = busy || searching;
+  closeButton.disabled = busy;
   updateModeSelect.disabled = busy || !currentPatch;
+  list.setAttribute("aria-disabled", String(busy || !results.length));
+  list.setAttribute("aria-busy", String(busy || searching));
+  list.tabIndex = results.length && !busy ? 0 : -1;
   for (const box of diffList.querySelectorAll('input[type="checkbox"]')) {
-    box.disabled = busy;
+    box.disabled = busy || box.hasAttribute("data-type-blocked");
   }
 }
 
 function clearDiffDisplay() {
+  diffList.hidden = true;
   diffList.replaceChildren();
+  diffPlaceholder.hidden = false;
+  document.l10n.setAttributes(diffPlaceholder, "search-bibtex-update-placeholder");
   updateConflicts.hidden = true;
   updateConflicts.replaceChildren();
 }
-function renderValueCell(value, roleClass) {
-  const cell = document.createElement("span");
-  cell.className = roleClass ? `diff-value ${roleClass}` : "diff-value";
-  if (value) {
-    cell.textContent = value;
-  } else {
-    cell.classList.add("diff-empty");
-    document.l10n.setAttributes(cell, "search-bibtex-diff-empty");
-  }
-  return cell;
-}
 
 function countSelectedChanges(diff) {
-  let count = diff.itemType?.selected ? 1 : 0;
-  count += diff.fields.filter(field => field.selected).length;
-  count += diff.creators.filter(creator => creator.selected).length;
-  return count;
+  return Number(Boolean(diff.itemType?.selected))
+    + diff.fields.filter(field => field.selected).length + diff.creators.filter(creator => creator.selected).length;
 }
 
-function renderPlan(plan, { preserveStatus = false } = {}) {
-  currentPlan = plan;
-  clearDiffDisplay();
+function buildPlan() {
+  return buildUpdatePlan(currentSnapshot, currentPatch, hostBridge.schema, settings.update, selectionState);
+}
 
-  if (plan.conflicts.length || plan.itemTypeOption?.blockedByConflict) {
-    updateConflicts.hidden = false;
-    for (const conflict of plan.conflicts) {
-      const line = document.createElement("p");
-      if (conflict.blocksTypeConversion) {
-        document.l10n.setAttributes(line, "search-bibtex-update-type-blocked-conflict", {
-          key: conflict.key
-        });
-      } else {
-        document.l10n.setAttributes(line, "search-bibtex-update-identifier-conflict", {
-          key: conflict.key,
-          existing: conflict.existingValues.join(", "),
-          candidate: conflict.candidateValue
-        });
+function toggleChange(kind, key, checked) {
+  if (busy) return;
+  if (kind === "all") {
+    const { diff } = currentPlan;
+    const diffs = [diff];
+    if (canToggleTypeInBulk(diff.itemType, checked) && diff.itemType.selected !== checked) {
+      selectionState.updateItemType = checked;
+      diffs.push(buildPlan().diff);
+    }
+    for (const { fields, creators } of diffs) {
+      for (const field of fields) {
+        if (field.selectable) selectionState.selectedFields[field.field] = checked;
       }
-      updateConflicts.append(line);
+      for (const creator of creators) {
+        if (creator.selectable) selectionState.selectedCreatorRoles[creator.role] = checked;
+      }
     }
-  }
-
-  const makeRow = ({ kind, key, changeKind, labelText, labelL10nId, noteL10nId, before, after, selectable, checked, linked, onToggle }) => {
-    const row = document.createElement("label");
-    row.className = "diff-row";
-    if (linked) row.classList.add("linked");
-    if (selectable && !checked) row.classList.add("unchecked");
-    row.dataset.diffKind = kind;
-    row.dataset.diffKey = key;
-    if (changeKind) row.dataset.changeKind = changeKind;
-
-    const slot = document.createElement("span");
-    slot.className = "diff-check-slot";
-    if (selectable) {
-      const checkbox = document.createElement("input");
-      checkbox.type = "checkbox";
-      checkbox.checked = checked;
-      checkbox.addEventListener("change", () => onToggle(checkbox.checked));
-      slot.append(checkbox);
-    } else {
-      const marker = document.createElement("span");
-      marker.className = "diff-linked-icon";
-      marker.setAttribute("aria-hidden", "true");
-      marker.textContent = "↳";
-      slot.append(marker);
-    }
-
-    const fieldCell = document.createElement("span");
-    fieldCell.className = "diff-field";
-    if (labelL10nId) {
-      const labelSpan = document.createElement("span");
-      document.l10n.setAttributes(labelSpan, labelL10nId);
-      fieldCell.append(labelSpan);
-    } else {
-      fieldCell.textContent = labelText;
-    }
-    if (noteL10nId) {
-      const note = document.createElement("span");
-      note.className = "diff-note";
-      document.l10n.setAttributes(note, noteL10nId);
-      fieldCell.append(note);
-    }
-
-    row.append(slot, fieldCell, renderValueCell(before, "diff-before"), renderValueCell(after, "diff-after"));
-    diffList.append(row);
-  };
-
-  const hasDiffRows = Boolean(plan.diff.itemType || plan.diff.fields.length || plan.diff.creators.length);
-  if (hasDiffRows) {
-    const header = document.createElement("div");
-    header.className = "diff-row diff-header";
-    const spacer = document.createElement("span");
-    spacer.className = "diff-check-slot";
-    const fieldCol = document.createElement("span");
-    document.l10n.setAttributes(fieldCol, "search-bibtex-diff-field");
-    const beforeCol = document.createElement("span");
-    document.l10n.setAttributes(beforeCol, "search-bibtex-diff-before");
-    const afterCol = document.createElement("span");
-    document.l10n.setAttributes(afterCol, "search-bibtex-diff-after");
-    header.append(spacer, fieldCol, beforeCol, afterCol);
-    diffList.append(header);
+  } else if (kind === "itemType") {
+    selectionState.updateItemType = checked;
+  } else if (kind === "field") {
+    selectionState.selectedFields[key] = checked;
   } else {
-    const empty = document.createElement("p");
-    empty.className = "diff-empty-list";
-    document.l10n.setAttributes(empty, "search-bibtex-diff-empty-list");
-    diffList.append(empty);
+    selectionState.selectedCreatorRoles[key] = checked;
   }
-  if (plan.diff.itemType) {
-    const typeChange = plan.diff.itemType;
-    makeRow({
-      kind: "itemType",
-      key: "itemType",
-      changeKind: "type",
-      labelL10nId: "search-bibtex-diff-item-type",
-      noteL10nId: typeChange.isDowngradeToPreprint ? "search-bibtex-diff-downgrade-hint" : undefined,
-      before: typeChange.beforeLabel,
-      after: typeChange.afterLabel,
-      selectable: typeChange.selectable,
-      checked: typeChange.selected,
-      linked: false,
-      onToggle: checked => {
-        selectionState.updateItemType = checked;
-        recomputePlan();
-      }
-    });
-  }
+  recomputePlan();
+}
 
-  for (const field of plan.diff.fields) {
-    makeRow({
-      kind: "field",
-      key: field.field,
-      changeKind: field.kind,
-      labelText: field.label,
-      noteL10nId: field.reason ? LINKED_REASON_L10N[field.reason] : undefined,
-      before: field.before,
-      after: field.after,
-      selectable: field.selectable,
-      checked: field.selected,
-      linked: field.linkedToItemType,
-      onToggle: checked => {
-        selectionState.selectedFields[field.field] = checked;
-        recomputePlan();
-      }
-    });
+function recomputePlan({ preserveStatus = false } = {}) {
+  if (!currentPatch || !currentSnapshot) return;
+  const plan = buildPlan();
+  currentPlan = plan;
+  updateConflicts.replaceChildren();
+  updateConflicts.hidden = plan.conflicts.length === 0;
+  for (const conflict of plan.conflicts) {
+    const line = document.createElement("p");
+    if (conflict.blocksTypeConversion) {
+      document.l10n.setAttributes(line, "search-bibtex-update-type-blocked-conflict", { key: conflict.key });
+    } else {
+      document.l10n.setAttributes(line, "search-bibtex-update-identifier-conflict", {
+        key: conflict.key, existing: conflict.existingValues.join(", "), candidate: conflict.candidateValue
+      });
+    }
+    updateConflicts.append(line);
   }
-
-  for (const creator of plan.diff.creators) {
-    makeRow({
-      kind: "creator",
-      key: creator.role,
-      changeKind: creator.kind,
-      labelText: creator.label,
-      noteL10nId: creator.reason ? LINKED_REASON_L10N[creator.reason] : undefined,
-      before: creator.beforeText,
-      after: creator.afterText,
-      selectable: creator.selectable,
-      checked: creator.selected,
-      linked: creator.linkedToItemType,
-      onToggle: checked => {
-        selectionState.selectedCreatorRoles[creator.role] = checked;
-        recomputePlan();
-      }
-    });
-  }
-
+  renderDiff(diffList, diffPlaceholder, plan, hostBridge.schema, expandedRows, toggleChange);
   if (!preserveStatus) {
     if (plan.diff.hasChanges) {
       setUpdateStatus("search-bibtex-update-ready", { count: countSelectedChanges(plan.diff) }, "ready");
@@ -280,39 +233,32 @@ function renderPlan(plan, { preserveStatus = false } = {}) {
   syncActionButtons();
 }
 
-function recomputePlan(options) {
-  if (!hostBridge) {
-    throw new Error("Search BibTeX host bridge is missing.");
-  }
-  if (!currentPatch || !currentSnapshot) return;
-  const plan = buildUpdatePlan(
-    currentSnapshot,
-    currentPatch,
-    hostBridge.schema,
-    settings.update,
-    selectionState
-  );
-  renderPlan(plan, options);
-}
-
-async function refreshCandidatePreview(index, result) {
-  if (!hostBridge) {
-    throw new Error("Search BibTeX host bridge is missing.");
-  }
-  const seq = ++previewRequestSeq;
-  currentCandidateIndex = index;
+function clearCandidatePreview() {
+  ++previewRequestSeq;
+  clearTimeout(previewTimer);
+  currentCandidateIndex = undefined;
   currentPatch = undefined;
   currentPlan = undefined;
+  expandedRows.clear();
+  clearDiffDisplay();
+  setUpdateStatus();
+}
+
+async function refreshCandidatePreview(index, result, { preserveStatus = false } = {}) {
+  const seq = ++previewRequestSeq;
+  currentCandidateIndex = index;
   selectionState = {
     mode: updateModeSelect.value === "fill-empty" ? "fill-empty" : "overwrite",
     updateItemType: undefined,
     selectedFields: {},
     selectedCreatorRoles: {}
   };
-  clearDiffDisplay();
-  syncActionButtons();
-
-  setUpdateStatus("search-bibtex-update-parsing", undefined, "neutral");
+  if (!preserveStatus) setUpdateStatus("search-bibtex-update-parsing");
+  const showPreviewProblem = (id, args, tone) => {
+    if (preserveStatus) document.l10n.setAttributes(diffPlaceholder, id, args);
+    else setUpdateStatus(id, args, tone);
+    syncActionButtons();
+  };
   try {
     const [parseRes, editRes] = await Promise.all([
       hostBridge.parseBibtex(result.bibtex),
@@ -321,40 +267,36 @@ async function refreshCandidatePreview(index, result) {
     if (seq !== previewRequestSeq || controller.signal.aborted || selectedCandidateIndex !== index) return;
 
     if (!editRes.ok) {
-      setUpdateStatus(`search-bibtex-update-${editRes.reason}`, undefined, "warning");
-      syncActionButtons();
+      showPreviewProblem(`search-bibtex-update-${editRes.reason}`, undefined, "warning");
       return;
     }
 
     if (!parseRes.ok) {
       if (parseRes.reason === "count") {
-        if (parseRes.count === 0) setUpdateStatus("search-bibtex-update-parse-empty", undefined, "warning");
-        else setUpdateStatus("search-bibtex-update-parse-multiple", { count: parseRes.count }, "warning");
+        if (parseRes.count === 0) showPreviewProblem("search-bibtex-update-parse-empty", undefined, "warning");
+        else showPreviewProblem("search-bibtex-update-parse-multiple", { count: parseRes.count }, "warning");
       } else if (parseRes.reason === "not-regular") {
-        setUpdateStatus("search-bibtex-update-parse-non-regular", { itemType: parseRes.itemType }, "warning");
+        showPreviewProblem("search-bibtex-update-parse-non-regular", { itemType: parseRes.itemType }, "warning");
       } else {
-        setUpdateStatus("search-bibtex-update-parse-error", { detail: parseRes.message || "" }, "error");
+        showPreviewProblem("search-bibtex-update-parse-error", { detail: parseRes.message || "" }, "error");
       }
-      syncActionButtons();
       return;
     }
 
     currentSnapshot = editRes.snapshot;
     currentPatch = normalizeCandidatePatch(parseRes.parsed, result, result.bibtex);
-    recomputePlan();
+    recomputePlan({ preserveStatus });
   } catch (error) {
     if (seq !== previewRequestSeq || controller.signal.aborted) return;
-    setUpdateStatus("search-bibtex-update-parse-error", { detail: String(error) }, "error");
-    syncActionButtons();
+    showPreviewProblem("search-bibtex-update-parse-error", { detail: String(error) }, "error");
   }
 }
 
 function renderCandidatePlaceholder(l10nId) {
-  list.replaceChildren();
-  const placeholder = document.createElement("p");
-  placeholder.className = "candidate-placeholder";
-  document.l10n.setAttributes(placeholder, l10nId);
-  list.append(placeholder);
+  const placeholder = document.getElementById("candidate-placeholder");
+  placeholder.hidden = !l10nId;
+  list.hidden = Boolean(l10nId);
+  if (l10nId) document.l10n.setAttributes(placeholder, l10nId);
 }
 
 function renderCandidateOption(result, index) {
@@ -376,6 +318,7 @@ function renderCandidateOption(result, index) {
   const titleEl = document.createElement("span");
   titleEl.className = "candidate-title";
   titleEl.textContent = result.title;
+  titleEl.title = result.title;
   titleWrap.append(rank, titleEl);
 
   const badges = document.createElement("div");
@@ -383,11 +326,13 @@ function renderCandidateOption(result, index) {
   const sourceBadge = document.createElement("span");
   sourceBadge.className = "badge badge-source";
   sourceBadge.dataset.source = result.source;
-  sourceBadge.textContent = SOURCE_LABELS[result.source] ?? result.source;
+  sourceBadge.textContent = sourceLabel(result.source);
   const scoreBadge = document.createElement("span");
   scoreBadge.className = "badge badge-score";
   scoreBadge.dataset.scoreTier = result.score >= 0.85 ? "high" : result.score >= 0.6 ? "medium" : "low";
   scoreBadge.textContent = result.score.toFixed(3);
+  const scores = Object.fromEntries(Object.entries(result.scoreBreakdown).map(([name, value]) => [name, value.toFixed(3)]));
+  document.l10n.setAttributes(scoreBadge, "search-bibtex-score", { ...scores, query: result.matchedQuery });
   badges.append(sourceBadge, scoreBadge);
 
   mainRow.append(titleWrap, badges);
@@ -432,258 +377,447 @@ function renderCandidateOption(result, index) {
   }
   return option;
 }
-async function load() {
-  if (!hostBridge) {
-    throw new Error("Search BibTeX host bridge is missing.");
+
+function showSearchIssues(errors, { detail = "", settingsFailed = false } = {}) {
+  const sourceIssues = document.getElementById("source-issues");
+  const searchError = document.getElementById("search-error");
+  const summary = document.getElementById("issues-summary");
+  const announcement = document.getElementById("issues-announcement");
+  sourceIssues.replaceChildren();
+  for (const error of errors) {
+    const line = document.createElement("li");
+    line.textContent = `${sourceLabel(error.source)}: ${error.message}`;
+    sourceIssues.append(line);
   }
-  settings = readSettings(prefs);
-  updateModeSelect.value = settings.update.mode;
-  selectionState.mode = settings.update.mode;
-  const itemTitle = item.getField("title", false, true) || item.getField("DOI");
-  titleHeading.textContent = itemTitle;
-  titleHeading.title = itemTitle;
-  renderCandidatePlaceholder("search-bibtex-loading-candidates");
-
-  const { results, sourceErrors } = await searchItem(item, controller.signal, {
-    settings,
-    fetcher: hostBridge.fetch,
-    readPdfFirstPage: hostBridge.readPdfFirstPage
-  });
-  if (sourceErrors.length) {
-    showError(sourceErrors.map(error => `${error.source}: ${error.message}`).join("\n"));
+  sourceIssues.hidden = !errors.length;
+  searchError.textContent = detail;
+  searchError.hidden = !detail;
+  issues.hidden = !errors.length && !detail;
+  issues.parentElement.hidden = issues.hidden;
+  if (errors.length) {
+    document.l10n.setAttributes(announcement, "search-bibtex-source-issues", { count: errors.length });
+  } else {
+    announcement.removeAttribute("data-l10n-id");
+    announcement.removeAttribute("data-l10n-args");
+    announcement.replaceChildren();
   }
-  if (!results.length) {
-    renderCandidatePlaceholder("search-bibtex-empty-candidates");
-    setSearchStatus(
-      sourceErrors.length ? "search-bibtex-failed" : "search-bibtex-empty",
-      sourceErrors.length ? "error" : "empty"
-    );
-    return;
-  }
-
-  const options = results.map((result, index) => renderCandidateOption(result, index));
-  list.replaceChildren(...options);
-  list.setAttribute("aria-disabled", "false");
-  document.l10n.setAttributes(candidatesCount, "search-bibtex-candidates-count", { count: results.length });
-
-  const previewLabel = preview.labels[0];
-  let displayedIndex;
-  let pendingFrame;
-  let lastPointer;
-  let fallbackOption;
-
-  function updatePreview() {
-    const index = selectedCandidateIndex;
-    if (index < 0 || index === displayedIndex) return;
-    displayedIndex = index;
-    const result = results[index];
-    preview.value = formatBibtexText(result.bibtex);
-    document.l10n.setAttributes(previewLabel, "search-bibtex-preview", {
-      position: index + 1, count: results.length, source: result.source
+  if (!issues.hidden) {
+    document.l10n.setAttributes(summary, errors.length ? "search-bibtex-source-issues" : "search-bibtex-search-issue", {
+      count: errors.length
     });
-    setSearchStatus("search-bibtex-found", "found", { count: results.length });
-    void refreshCandidatePreview(index, result);
+  } else {
+    summary.removeAttribute("data-l10n-id");
+    summary.removeAttribute("data-l10n-args");
+    summary.replaceChildren();
   }
-
-  function selectCandidate(index, { scroll = true } = {}) {
-    const clamped = Math.max(0, Math.min(results.length - 1, index));
-    if (clamped === selectedCandidateIndex) return;
-    if (selectedCandidateIndex >= 0 && options[selectedCandidateIndex]) {
-      options[selectedCandidateIndex].setAttribute("aria-selected", "false");
-    }
-    selectedCandidateIndex = clamped;
-    const selectedEl = options[clamped];
-    selectedEl.setAttribute("aria-selected", "true");
-    list.setAttribute("aria-activedescendant", selectedEl.id);
-    if (scroll && typeof selectedEl.scrollIntoView === "function") {
-      selectedEl.scrollIntoView({ block: "nearest" });
-    }
-    updatePreview();
-  }
-
-  function optionFromEvent(event) {
-    return event.target?.closest?.(".candidate-item");
-  }
-
-  list.addEventListener("pointerdown", event => {
-    if (event.button !== 0) return;
-    list.focus({ preventScroll: true });
-    const option = optionFromEvent(event);
-    if (option) {
-      selectCandidate(Number(option.dataset.index), { scroll: false });
-    }
-  });
-
-  list.addEventListener("pointermove", event => {
-    if (!(event.buttons & 1)) return;
-    lastPointer = { x: event.clientX, y: event.clientY };
-    fallbackOption = optionFromEvent(event);
-    if (pendingFrame !== undefined) return;
-    pendingFrame = requestAnimationFrame(() => {
-      pendingFrame = undefined;
-      const hit = lastPointer
-        ? document.elementFromPoint(lastPointer.x, lastPointer.y)?.closest?.(".candidate-item")
-        : undefined;
-      const target = hit ?? fallbackOption;
-      if (target) {
-        selectCandidate(Number(target.dataset.index), { scroll: false });
-      }
-    });
-  });
-
-  list.addEventListener("click", event => {
-    const option = optionFromEvent(event);
-    if (option) {
-      selectCandidate(Number(option.dataset.index), { scroll: false });
-    }
-  });
-  list.addEventListener("keydown", event => {
-    const pageStep = 5;
-    let next;
-    switch (event.key) {
-      case "ArrowDown": next = selectedCandidateIndex + 1; break;
-      case "ArrowUp": next = selectedCandidateIndex - 1; break;
-      case "PageDown": next = selectedCandidateIndex + pageStep; break;
-      case "PageUp": next = selectedCandidateIndex - pageStep; break;
-      case "Home": next = 0; break;
-      case "End": next = results.length - 1; break;
-      default: return;
-    }
-    event.preventDefault();
-    selectCandidate(next);
-  });
-
-  selectCandidate(0, { scroll: false });
-  list.focus();
-  copyButton.disabled = false;
-  copyButton.addEventListener("click", () => {
-    try {
-      copy(preview.value);
-      setSearchStatus("search-bibtex-copied", "copied");
-    } catch (error) {
-      showError(String(error));
-    }
-  });
-
-  updateModeSelect.addEventListener("change", () => {
-    selectionState.mode = updateModeSelect.value === "fill-empty" ? "fill-empty" : "overwrite";
-    selectionState.updateItemType = undefined;
-    selectionState.selectedFields = {};
-    selectionState.selectedCreatorRoles = {};
-    recomputePlan();
-  });
-
-  applyButton.addEventListener("click", async () => {
-    if (busy || !currentPlan || !currentPatch || selectedCandidateIndex !== currentCandidateIndex) return;
-    const expectedPlan = currentPlan;
-    const appliedCount = countSelectedChanges(expectedPlan.diff);
-    busy = true;
-    syncActionButtons();
-    try {
-      const res = await hostBridge.applyUpdateTransaction({
-        libraryID: item.libraryID,
-        itemKey: item.key,
-        patch: currentPatch,
-        settings: settings.update,
-        selection: selectionState,
-        expectedPlan
-      });
-      if (controller.signal.aborted) return;
-      if (res.ok) {
-        lastCommit = res.committed;
-        currentSnapshot = res.snapshot;
-        const nextTitle = res.snapshot.fields.title || res.snapshot.fields.caseName || res.snapshot.fields.DOI || titleHeading.textContent;
-        titleHeading.textContent = nextTitle;
-        titleHeading.title = nextTitle;
-        setUpdateStatus("search-bibtex-update-applied", { count: appliedCount }, "success");
-        recomputePlan({ preserveStatus: true });
-      } else if (res.reason === "conflict") {
-        currentSnapshot = res.snapshot;
-        const itemTypeLabel = res.conflicts.some(c => c.kind === "itemType")
-          ? await document.l10n.formatValue("search-bibtex-diff-item-type")
-          : undefined;
-        if (controller.signal.aborted) return;
-        setUpdateStatus("search-bibtex-update-external-conflict", {
-          fields: res.conflicts.map(c => (c.kind === "itemType" ? itemTypeLabel : c.label)).join(", ")
-        }, "warning");
-        recomputePlan({ preserveStatus: true });
-      } else if (res.reason === "no-changes") {
-        currentSnapshot = res.snapshot;
-        recomputePlan();
-      } else if (res.reason === "readonly" || res.reason === "deleted" || res.reason === "not-regular") {
-        currentPlan = undefined;
-        clearDiffDisplay();
-        setUpdateStatus(`search-bibtex-update-${res.reason}`, undefined, "warning");
-      } else {
-        const msg = res.message || res.reason || "";
-        showError(msg);
-        setUpdateStatus("search-bibtex-update-tx-failed", { detail: msg }, "error");
-        if (res.snapshot) {
-          currentSnapshot = res.snapshot;
-          recomputePlan({ preserveStatus: true });
-        }
-      }
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        const msg = String(error?.message || error);
-        showError(msg);
-        setUpdateStatus("search-bibtex-update-tx-failed", { detail: msg }, "error");
-      }
-    } finally {
-      busy = false;
-      syncActionButtons();
-    }
-  });
-  undoButton.addEventListener("click", async () => {
-    if (busy || !lastCommit) return;
-    busy = true;
-    syncActionButtons();
-    try {
-      const res = await hostBridge.undoUpdateTransaction({ committed: lastCommit });
-      if (controller.signal.aborted) return;
-      if (res.ok) {
-        lastCommit = undefined;
-        currentSnapshot = res.snapshot;
-        const nextTitle = res.snapshot.fields.title || res.snapshot.fields.caseName || res.snapshot.fields.DOI || titleHeading.textContent;
-        titleHeading.textContent = nextTitle;
-        titleHeading.title = nextTitle;
-        if (res.status === "partial") {
-          setUpdateStatus("search-bibtex-undo-partial", {
-            undone: res.reverted.length,
-            conflicts: res.conflicts.map(c => c.label).join(", ")
-          }, "warning");
-        } else {
-          setUpdateStatus("search-bibtex-undo-applied", { count: res.reverted.length }, "success");
-        }
-        recomputePlan({ preserveStatus: true });
-      } else if (res.reason === "all-conflicted") {
-        currentSnapshot = res.snapshot;
-        setUpdateStatus("search-bibtex-undo-all-conflicted", {
-          conflicts: res.undoPlan.conflicts.map(c => c.label).join(", ")
-        }, "warning");
-        recomputePlan({ preserveStatus: true });
-      } else if (res.reason === "readonly" || res.reason === "deleted" || res.reason === "not-regular") {
-        setUpdateStatus(`search-bibtex-update-${res.reason}`, undefined, "warning");
-      } else {
-        const msg = res.message || res.reason || "";
-        showError(msg);
-        setUpdateStatus("search-bibtex-undo-failed", { detail: msg }, "error");
-      }
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        const msg = String(error?.message || error);
-        showError(msg);
-        setUpdateStatus("search-bibtex-undo-failed", { detail: msg }, "error");
-      }
-    } finally {
-      busy = false;
-      syncActionButtons();
-    }
-  });
+  issues.open = Boolean(detail);
+  settingsButton.hidden = !settingsFailed && !errors.some(error =>
+    ["rate-limit", "auth-required", "budget-exhausted"].includes(error.kind));
 }
 
-load().catch(error => {
-  if (controller.signal.aborted) return;
-  setSearchStatus("search-bibtex-failed", "error");
-  showError(String(error));
+function showSearchBasis(metadata, readPdf) {
+  const values = [
+    metadata.title,
+    metadata.doi && `DOI ${metadata.doi}`,
+    metadata.arxivId && `arXiv ${metadata.arxivId}`,
+    metadata.year,
+    metadata.url
+  ].filter(Boolean);
+  document.l10n.setAttributes(searchBasis,
+    readPdf ? "search-bibtex-basis-pdf" : values.length ? "search-bibtex-basis" : "search-bibtex-basis-pending",
+    { values: values.join(" · "), count: values.length });
+}
+
+async function runSearch() {
+  if (busy || searching) return;
+  searching = true;
+  showSearchIssues([]);
+  setOperationError();
+  clearCandidatePreview();
+  resetCopyFeedback();
+  cancelDrag();
+  selectedCandidateIndex = -1;
+  results = [];
+  options = [];
+  preview.value = "";
+  document.l10n.setAttributes(preview.labels[0], "search-bibtex-bibtex");
+  optionLinks.replaceChildren();
+  list.replaceChildren();
+  list.removeAttribute("aria-activedescendant");
+  candidatesCount.replaceChildren();
+  candidatesCount.removeAttribute("data-l10n-id");
+  searchBasis.replaceChildren();
+  searchBasis.removeAttribute("data-l10n-id");
+  setSearchStatus("search-bibtex-searching", "searching");
+  renderCandidatePlaceholder("search-bibtex-loading-candidates");
+  syncActionButtons();
+  let settingsFailed = true;
+  try {
+    const previousDefault = settings?.update.mode;
+    settings = readSettings(prefs);
+    settingsFailed = false;
+    if (!previousDefault || updateModeSelect.value === previousDefault) updateModeSelect.value = settings.update.mode;
+    const response = await searchItem(item, controller.signal, {
+      settings,
+      fetcher: hostBridge.fetch,
+      readPdfFirstPage: hostBridge.readPdfFirstPage,
+      override: searchOverride,
+      onMetadata: showSearchBasis
+    });
+    results = response.results;
+    showSearchIssues(response.sourceErrors);
+    if (!results.length) {
+      renderCandidatePlaceholder("search-bibtex-empty-candidates");
+      setSearchStatus(response.sourceErrors.length ? "search-bibtex-failed" : "search-bibtex-empty",
+        response.sourceErrors.length ? "error" : "empty");
+      return;
+    }
+    options = results.map(renderCandidateOption);
+    list.replaceChildren(...options);
+    renderCandidatePlaceholder();
+    document.l10n.setAttributes(candidatesCount, "search-bibtex-candidates-count", { count: results.length });
+    selectCandidate(0, { scroll: false });
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    setSearchStatus("search-bibtex-failed", "error");
+    renderCandidatePlaceholder("search-bibtex-search-unavailable");
+    showSearchIssues([], { detail: String(error), settingsFailed });
+  } finally {
+    searching = false;
+    if (!controller.signal.aborted) {
+      syncActionButtons();
+      const focus = document.activeElement;
+      if (results.length && (focus === status || focus === document.body)) list.focus({ preventScroll: true });
+      else if (focus === status && !results.length) retryButton.focus({ preventScroll: true });
+    }
+  }
+}
+
+function renderCandidateLinks(result) {
+  optionLinks.replaceChildren();
+  for (const { label, url } of candidateLinks(result)) {
+    const link = document.createElement("a");
+    link.href = url;
+    link.title = url;
+    if (label) link.textContent = label;
+    else document.l10n.setAttributes(link, "search-bibtex-paper-page");
+    link.addEventListener("click", async event => {
+      event.preventDefault();
+      try {
+        await hostBridge.openExternalUrl(url);
+      } catch (error) {
+        setOperationError(String(error));
+      }
+    });
+    optionLinks.append(link);
+  }
+}
+
+function selectCandidate(index, { scroll = true, deferPreview = false } = {}) {
+  if (busy || !options.length) return;
+  const clamped = Math.max(0, Math.min(options.length - 1, index));
+  if (clamped === selectedCandidateIndex) return;
+  options[selectedCandidateIndex]?.setAttribute("aria-selected", "false");
+  selectedCandidateIndex = clamped;
+  const selected = options[clamped];
+  selected.setAttribute("aria-selected", "true");
+  list.setAttribute("aria-activedescendant", selected.id);
+  if (scroll) selected.scrollIntoView({ block: "nearest" });
+
+  const result = results[clamped];
+  preview.value = formatBibtexText(result.bibtex);
+  document.l10n.setAttributes(preview.labels[0], "search-bibtex-preview", {
+    position: clamped + 1, count: results.length, source: sourceLabel(result.source)
+  });
+  renderCandidateLinks(result);
+  resetCopyFeedback();
+  setSearchStatus("search-bibtex-found", "found", { count: results.length });
+  clearCandidatePreview();
+  syncActionButtons();
+  if (deferPreview) previewTimer = setTimeout(startCandidatePreview, 100);
+  else startCandidatePreview();
+}
+
+function startCandidatePreview(options) {
+  clearTimeout(previewTimer);
+  if (!busy && selectedCandidateIndex >= 0 && currentCandidateIndex !== selectedCandidateIndex) {
+    void refreshCandidatePreview(selectedCandidateIndex, results[selectedCandidateIndex], options);
+  }
+}
+
+const cancelDrag = bindCandidateDrag(list, {
+  signal: controller.signal,
+  isBusy: () => busy,
+  select: index => selectCandidate(index, { scroll: false, deferPreview: true }),
+  finishPreview: startCandidatePreview
 });
+
+list.addEventListener("click", event => {
+  const option = event.target.closest(".candidate-item");
+  if (option) selectCandidate(Number(option.dataset.index), { scroll: false });
+});
+
+list.addEventListener("keydown", event => {
+  if (event.defaultPrevented || busy || event.ctrlKey || event.metaKey || event.altKey) return;
+  const pageStep = 5;
+  let next;
+  switch (event.key) {
+    case "ArrowDown": next = selectedCandidateIndex + 1; break;
+    case "ArrowUp": next = selectedCandidateIndex - 1; break;
+    case "PageDown": next = selectedCandidateIndex + pageStep; break;
+    case "PageUp": next = selectedCandidateIndex - pageStep; break;
+    case "Home": next = 0; break;
+    case "End": next = results.length - 1; break;
+    case "Enter":
+      event.preventDefault();
+      copyButton.click();
+      return;
+    default: return;
+  }
+  event.preventDefault();
+  selectCandidate(next);
+});
+
+window.addEventListener("keydown", event => {
+  if (event.defaultPrevented || event.isComposing) return;
+  if (event.key === "Escape") {
+    if (event.target.closest?.("select:open")) return;
+    event.preventDefault();
+    if (busy) return;
+    const details = event.target.closest?.("details[open]");
+    if (details) {
+      details.open = false;
+      details.querySelector("summary").focus();
+    } else {
+      closeDialog();
+    }
+    return;
+  }
+  const accel = modifier === "⌘" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  if (!accel || event.altKey || event.shiftKey || event.repeat) return;
+  const key = event.key.toLowerCase();
+  let action;
+  if (key === "enter" && !event.target.closest?.("#query-form")) action = applyButton;
+  else if (key === "c" && event.target === list && window.getSelection().isCollapsed) action = copyButton;
+  else if (key === "z" && !event.target.matches?.("input:not([type=checkbox]), select, textarea") &&
+    !event.target.isContentEditable) action = undoButton;
+  if (action && !action.disabled) {
+    event.preventDefault();
+    action.click();
+  }
+});
+
+function resetCopyFeedback() {
+  clearTimeout(copyTimer);
+  document.l10n.setAttributes(copyButton, "search-bibtex-copy", { modifier });
+}
+
+copyButton.addEventListener("click", () => {
+  try {
+    copy(preview.value);
+    setOperationError();
+    setSearchStatus("search-bibtex-copied", "copied");
+    document.l10n.setAttributes(copyButton, "search-bibtex-copy-confirmed", { modifier });
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => {
+      resetCopyFeedback();
+      if (status.dataset.l10nId === "search-bibtex-copied") {
+        setSearchStatus("search-bibtex-found", "found", { count: results.length });
+      }
+    }, 1800);
+  } catch (error) {
+    setOperationError(String(error));
+  }
+});
+
+function clearQueryError() {
+  queryError.hidden = true;
+  queryInput.removeAttribute("aria-invalid");
+  queryInput.removeAttribute("aria-describedby");
+}
+
+function setSearchOverride(query) {
+  searchOverride = query;
+  resetQueryButton.hidden = !query;
+  document.l10n.setAttributes(customSearch.querySelector("summary"),
+    query ? "search-bibtex-custom-query-active" : "search-bibtex-custom-search");
+}
+
+function searchFromControls() {
+  status.focus({ preventScroll: true });
+  void runSearch();
+}
+
+resetQueryButton.addEventListener("click", () => {
+  queryInput.value = "";
+  clearQueryError();
+  setSearchOverride(undefined);
+  customSearch.open = false;
+  searchFromControls();
+});
+
+queryForm.addEventListener("input", clearQueryError);
+queryForm.addEventListener("submit", event => {
+  event.preventDefault();
+  if (busy || searching) return;
+  const text = queryInput.value.trim();
+  const query = text && parseSearchOverride(queryKind.value, text);
+  if (text && !query) {
+    queryInput.setAttribute("aria-invalid", "true");
+    queryInput.setAttribute("aria-describedby", queryError.id);
+    queryError.hidden = false;
+    document.l10n.setAttributes(queryError, `search-bibtex-query-invalid-${queryKind.value}`);
+    queryInput.focus();
+    return;
+  }
+  clearQueryError();
+  setSearchOverride(query || undefined);
+  customSearch.open = false;
+  searchFromControls();
+});
+retryButton.addEventListener("click", searchFromControls);
+settingsButton.addEventListener("click", async () => {
+  try {
+    await hostBridge.openPreferences();
+  } catch (error) {
+    setOperationError(String(error));
+  }
+});
+
+updateModeSelect.addEventListener("change", () => {
+  selectionState = {
+    mode: updateModeSelect.value === "fill-empty" ? "fill-empty" : "overwrite",
+    updateItemType: undefined, selectedFields: {}, selectedCreatorRoles: {}
+  };
+  recomputePlan();
+});
+
+function setTransaction(button, operation) {
+  busy = Boolean(operation);
+  onBusyChange(busy);
+  button.setAttribute("aria-busy", String(busy));
+  if (busy) {
+    setOperationError();
+    cancelDrag();
+    setUpdateStatus(`search-bibtex-update-${operation}`, undefined, "working");
+  }
+  syncActionButtons();
+}
+
+function transactionError(reason, detail) {
+  setUpdateStatus(reason, { detail }, "error");
+}
+
+async function conflictLabels(conflicts) {
+  const typeLabel = conflicts.some(conflict => conflict.kind === "itemType")
+    ? await document.l10n.formatValue("search-bibtex-diff-item-type") : undefined;
+  return conflicts.map(conflict => ({
+    ...conflict, label: conflict.kind === "itemType" ? typeLabel : conflict.label
+  }));
+}
+
+applyButton.addEventListener("click", async () => {
+  if (busy || !currentPlan?.diff.hasChanges || selectedCandidateIndex !== currentCandidateIndex) return;
+  const expectedPlan = currentPlan;
+  const appliedCount = countSelectedChanges(expectedPlan.diff);
+  const source = results[selectedCandidateIndex].source;
+  setTransaction(applyButton, "applying");
+  try {
+    const res = await hostBridge.applyUpdateTransaction({
+      libraryID: item.libraryID,
+      itemKey: item.key,
+      patch: currentPatch,
+      settings: settings.update,
+      selection: selectionState,
+      expectedPlan
+    });
+    if (controller.signal.aborted) return;
+    if (res.ok) {
+      lastCommit = { record: res.committed, count: appliedCount, source: sourceLabel(source) };
+      currentSnapshot = res.snapshot;
+      updateTitle(res.snapshot);
+      setUpdateStatus("search-bibtex-update-applied", { count: appliedCount }, "success");
+      recomputePlan({ preserveStatus: true });
+    } else if (res.reason === "conflict") {
+      currentSnapshot = res.snapshot;
+      const labels = await conflictLabels(res.conflicts);
+      if (controller.signal.aborted) return;
+      setUpdateStatus("search-bibtex-update-external-conflict", { fields: labels.map(c => c.label).join(", ") }, "warning");
+      recomputePlan({ preserveStatus: true });
+    } else if (res.reason === "no-changes") {
+      currentSnapshot = res.snapshot;
+      recomputePlan();
+    } else if (["readonly", "deleted", "not-regular"].includes(res.reason)) {
+      currentPlan = undefined;
+      clearDiffDisplay();
+      setUpdateStatus(`search-bibtex-update-${res.reason}`, undefined, "warning");
+    } else {
+      transactionError("search-bibtex-update-tx-failed", res.message || res.reason);
+      if (res.snapshot) {
+        currentSnapshot = res.snapshot;
+        recomputePlan({ preserveStatus: true });
+      }
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) transactionError("search-bibtex-update-tx-failed", String(error?.message || error));
+  } finally {
+    setTransaction(applyButton);
+  }
+});
+
+async function showUndoConflicts(undoPlan) {
+  const labels = await conflictLabels(undoPlan.conflicts);
+  if (controller.signal.aborted) return;
+  const external = labels.filter(conflict => !conflict.blockedByType).map(conflict => conflict.label);
+  const linked = labels.filter(conflict => conflict.blockedByType).map(conflict => conflict.label);
+  const args = {
+    undone: undoPlan.reverted.length, conflicts: external.join(", "), linked: linked.join(", "),
+    externalCount: external.length, linkedCount: linked.length
+  };
+  setUpdateStatus(undoPlan.status === "partial" ? "search-bibtex-undo-partial" : "search-bibtex-undo-all-conflicted",
+    args, "warning");
+}
+
+undoButton.addEventListener("click", async () => {
+  if (busy || searching || !lastCommit) return;
+  const restartPreview = selectedCandidateIndex >= 0 && !currentPatch;
+  if (restartPreview) clearCandidatePreview();
+  setTransaction(undoButton, "undoing");
+  try {
+    const res = await hostBridge.undoUpdateTransaction({ committed: lastCommit.record });
+    if (controller.signal.aborted) return;
+    if (res.ok) {
+      lastCommit = undefined;
+      currentSnapshot = res.snapshot;
+      updateTitle(res.snapshot);
+      if (res.status === "partial") await showUndoConflicts(res);
+      else setUpdateStatus("search-bibtex-undo-applied", { count: res.reverted.length }, "success");
+      if (!controller.signal.aborted) recomputePlan({ preserveStatus: true });
+    } else if (res.reason === "all-conflicted") {
+      currentSnapshot = res.snapshot;
+      await showUndoConflicts(res.undoPlan);
+      if (!controller.signal.aborted) recomputePlan({ preserveStatus: true });
+    } else if (["readonly", "deleted", "not-regular"].includes(res.reason)) {
+      setUpdateStatus(`search-bibtex-update-${res.reason}`, undefined, "warning");
+    } else {
+      transactionError("search-bibtex-undo-failed", res.message || res.reason);
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) transactionError("search-bibtex-undo-failed", String(error?.message || error));
+  } finally {
+    setTransaction(undoButton);
+    if (restartPreview && !controller.signal.aborted) startCandidatePreview({ preserveStatus: true });
+  }
+});
+
+function showSplitterError(error) {
+  setOperationError(String(error));
+}
+
+installSplitter(document.getElementById("workspace-splitter"), prefs,
+  { axis: "x", initial: 41, min: 27, max: 60, property: "--left-size", onSaveError: showSplitterError });
+installSplitter(document.getElementById("bibtex-splitter"), prefs,
+  { axis: "y", initial: 57, min: 25, max: 75, property: "--candidate-size", onSaveError: showSplitterError });
+updateTitle();
+document.l10n.setAttributes(copyButton, "search-bibtex-copy", { modifier });
+void runSearch();
