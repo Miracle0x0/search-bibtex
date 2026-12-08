@@ -7,7 +7,7 @@ import { canToggleTypeInBulk, renderDiff } from "./diff-view.mjs";
 import { sourceLabel } from "./sources.mjs";
 import { installSplitter } from "./splitter.mjs";
 
-const { item, prefs, copy, hostBridge, saveSize, onBusyChange, onClose } = window.arguments[0];
+const { item, selectedPdf, prefs, copy, hostBridge, saveSize, onBusyChange, onClose } = window.arguments[0];
 const controller = new AbortController();
 const titleHeading = document.getElementById("title");
 const list = document.getElementById("candidates");
@@ -103,10 +103,15 @@ function setOperationError(message = "") {
 
 function updateTitle(snapshot) {
   const schema = hostBridge.schema;
-  const mapped = snapshot && schema.resolveField(snapshot.itemType, "title");
-  const value = snapshot
-    ? snapshot.fields[mapped] || snapshot.fields.DOI || snapshot.fields.archiveID || snapshot.fields.url
-    : item.getField("title", false, true) || item.getField("DOI") || item.getField("archiveID") || item.getField("url");
+  let value;
+  if (snapshot) {
+    const mapped = schema.resolveField(snapshot.itemType, "title");
+    value = snapshot.fields[mapped] || snapshot.fields.DOI || snapshot.fields.archiveID || snapshot.fields.url;
+  } else if (item) {
+    value = item.getField("title", false, true) || item.getField("DOI") || item.getField("archiveID") || item.getField("url");
+  } else {
+    value = selectedPdf.getField("title") || selectedPdf.attachmentFilename;
+  }
   const windowTitle = document.querySelector("title");
   if (value) {
     titleHeading.removeAttribute("data-l10n-id");
@@ -164,7 +169,7 @@ function clearDiffDisplay() {
   diffList.hidden = true;
   diffList.replaceChildren();
   diffPlaceholder.hidden = false;
-  document.l10n.setAttributes(diffPlaceholder, "search-bibtex-update-placeholder");
+  document.l10n.setAttributes(diffPlaceholder, item ? "search-bibtex-update-placeholder" : "search-bibtex-update-not-regular");
   updateConflicts.hidden = true;
   updateConflicts.replaceChildren();
 }
@@ -459,6 +464,7 @@ async function runSearch() {
     if (!previousDefault || updateModeSelect.value === previousDefault) updateModeSelect.value = settings.update.mode;
     const response = await searchItem(item, controller.signal, {
       settings,
+      selectedPdf,
       fetcher: hostBridge.fetch,
       readPdfFirstPage: hostBridge.readPdfFirstPage,
       override: searchOverride,
@@ -540,7 +546,7 @@ function selectCandidate(index, { scroll = true, deferPreview = false } = {}) {
 
 function startCandidatePreview(options) {
   clearTimeout(previewTimer);
-  if (!busy && selectedCandidateIndex >= 0 && currentCandidateIndex !== selectedCandidateIndex) {
+  if (item && !busy && selectedCandidateIndex >= 0 && currentCandidateIndex !== selectedCandidateIndex) {
     void refreshCandidatePreview(selectedCandidateIndex, results[selectedCandidateIndex], options);
   }
 }

@@ -108,6 +108,67 @@ describe("Zotero library search", () => {
     expect(parent.getBestAttachment).not.toHaveBeenCalled();
   });
 
+  it("uses the selected PDF's official page even when the parent identifies another paper", async () => {
+    const url = "https://www.usenix.org/conference/osdi26/presentation/holmes";
+    const parent = {
+      ...item({ title: "Another paper", url: "https://www.usenix.org/conference/osdi26/presentation/other" }),
+      getBestAttachment: vi.fn(async () => false as const)
+    };
+    const selectedPdf = { id: 42, isPDFAttachment: () => true, getField: () => "" };
+    const readPdfFirstPage = vi.fn(async () => `This paper is included in the Proceedings of OSDI.\n${url}`);
+    const fetcher = vi.fn<typeof fetch>(async input => {
+      expect(String(input)).toBe(url);
+      return new Response('<div class="bibtex-text-entry">@inproceedings{318595,title={A paper}}</div>');
+    });
+    const response = await searchItem(parent, new AbortController().signal, { selectedPdf, readPdfFirstPage, fetcher });
+    expect(response.sourceErrors).toEqual([]);
+    expect(response.results).toMatchObject([{ source: "usenix", url, sourceId: "318595", matchedQuery: "url" }]);
+    expect(readPdfFirstPage).toHaveBeenCalledWith(selectedPdf.id);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(parent.getBestAttachment).not.toHaveBeenCalled();
+  });
+
+  it("verifies a selected attachment's official PDF URL without reading a missing local copy", async () => {
+    const file = "https://www.usenix.org/system/files/osdi26-holmes.pdf";
+    const url = "https://www.usenix.org/conference/osdi26/presentation/holmes";
+    const selectedPdf = { id: 42, isPDFAttachment: () => true, getField: () => file };
+    const readPdfFirstPage = vi.fn(async () => { throw new Error("PDF is not stored locally"); });
+    const fetcher = vi.fn<typeof fetch>(async input => {
+      expect(String(input)).toBe(url);
+      return new Response(`<meta name="citation_pdf_url" content="${file}">
+        <div class="bibtex-text-entry">@inproceedings{318595,title={A paper}}</div>`);
+    });
+    const response = await searchItem(item({ title: "Another paper", DOI: "10.1234/other" }), new AbortController().signal, {
+      selectedPdf, readPdfFirstPage, fetcher
+    });
+    expect(response.sourceErrors).toEqual([]);
+    expect(response.results).toMatchObject([{ source: "usenix", url, sourceId: "318595", matchedQuery: "url" }]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(readPdfFirstPage).not.toHaveBeenCalled();
+  });
+
+  it("keeps the printed title needed to resolve a selected archive PDF", async () => {
+    const archive = "https://www.usenix.org/legacy/events/osdi04/papers/dean.pdf";
+    const url = "https://www.usenix.org/conference/osdi-04/mapreduce-simplified-data-processing-large-clusters";
+    const title = "MapReduce: Simplified Data Processing on Large Clusters";
+    const selectedPdf = {
+      id: 42, attachmentFilename: "dean.pdf", isPDFAttachment: () => true,
+      getField: (field: string) => field === "url" ? archive : ""
+    };
+    const fetcher = vi.fn<typeof fetch>(async input => {
+      expect(String(input)).toBe(url);
+      return new Response(`<meta name="citation_pdf_url" content="${archive}">
+        <div class="bibtex-text-entry">@inproceedings{269490,title={${title}},year={2004}}</div>`);
+    });
+    const response = await searchItem(undefined, new AbortController().signal, {
+      selectedPdf, fetcher,
+      settings: { ...defaultSettings, sourcePriority: ["usenix"] },
+      readPdfFirstPage: async () => `${title}\nJeffrey Dean and Sanjay Ghemawat\njeff@example.org\nAbstract`
+    });
+    expect(response.sourceErrors).toEqual([]);
+    expect(response.results).toMatchObject([{ source: "usenix", url, sourceId: "269490" }]);
+  });
+
   it("leaves attachments alone when USENIX is disabled or the parent already identifies its paper", async () => {
     const getBestAttachment = vi.fn(async () => false as const);
     const url = "https://www.usenix.org/conference/osdi26/presentation/holmes";
@@ -123,10 +184,17 @@ describe("Zotero library search", () => {
     expect(readPdfFirstPage).not.toHaveBeenCalled();
   });
 
-  it.each(["dean", "dean.pdf", "PDF", "", "A carefully curated title"])("uses the printed title for filename metadata %j only", async title => {
+  it.each([
+    ["dean", "dean.pdf"],
+    ["dean.pdf", "dean.pdf"],
+    ["Dean 等 - 2004 - MAPREDUCE", "Dean 等  - 2004 - MapReduce.pdf"],
+    ["PDF", "dean.pdf"],
+    ["", "dean.pdf"],
+    ["A carefully curated title", "A carefully curated title.pdf"]
+  ])("uses the printed title for filename metadata %j only", async (title, attachmentFilename) => {
     const printed = "MapReduce: Simplified Data Processing on Large Clusters";
     const parent = { ...item({ title }), getBestAttachment: async () => ({
-      id: 42, attachmentFilename: "dean.pdf", isPDFAttachment: () => true, getField: () => ""
+      id: 42, attachmentFilename, isPDFAttachment: () => true, getField: () => ""
     }) };
     const fetcher = vi.fn<typeof fetch>(async () => Response.json({ result: { hits: {} } }));
     const response = await searchItem(parent, new AbortController().signal, {

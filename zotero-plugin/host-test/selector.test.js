@@ -209,15 +209,19 @@ describe("Search BibTeX in Zotero", () => {
     await item.eraseTx();
   });
 
-  it("uses the local PDF cover when the parent has no USENIX URL", async () => {
+  it("uses the selected PDF cover when another PDF is preferred by the parent", async () => {
     const file = Zotero.getTempDirectory();
     file.append(`usenix-cover-${Date.now()}.pdf`);
     await Zotero.File.putContentsAsync(file, usenixCoverPdf);
     try {
+      const older = await Zotero.Attachments.importFromFile({ file, parentItemID: item.id });
+      older.setField("dateAdded", "2020-01-01 00:00:00");
+      older.setField("url", "https://www.usenix.org/conference/osdi26/presentation/srivatsan");
+      await older.saveTx();
       const pdf = await Zotero.Attachments.importFromFile({ file, parentItemID: item.id });
-      pdf.setField("url", "https://www.usenix.org/system/files/osdi26-holmes.pdf");
-      await pdf.saveTx();
+      expect((await item.getBestAttachment()).id).toBe(older.id);
       expect(item.getField("url")).toBe("");
+      expect(pdf.getField("url")).toBe("");
       await main.ZoteroPane.selectItem(pdf.id);
       Zotero.Prefs.set(pref, JSON.stringify({ sourcePriority: ["usenix"] }), true);
       await openSearchMenu();
@@ -236,6 +240,33 @@ describe("Search BibTeX in Zotero", () => {
       expect(updated.getAttachments()).toContain(pdf.id);
       expect(capturedRequests.map(request => request.url)).toEqual([usenixUrl]);
     } finally {
+      file.remove(false);
+    }
+  });
+
+  it("copies official BibTeX from a standalone PDF", async () => {
+    const file = Zotero.getTempDirectory();
+    file.append(`standalone-usenix-cover-${Date.now()}.pdf`);
+    await Zotero.File.putContentsAsync(file, usenixCoverPdf);
+    const pdf = await Zotero.Attachments.importFromFile({ file });
+    try {
+      await main.ZoteroPane.selectItem(pdf.id);
+      Zotero.Prefs.set(pref, JSON.stringify({ sourcePriority: ["usenix"] }), true);
+      await openSearchMenu();
+      const doc = dialog.document;
+      const bibtex = doc.getElementById("bibtex").value;
+      expect(bibtex).toContain("@inproceedings{318595");
+      expect(bibtex).toContain("{Near-Warm}");
+      const copied = [];
+      Zotero.Utilities.Internal.copyTextToClipboard = value => copied.push(value);
+      expect(doc.getElementById("copy").disabled).toBe(false);
+      clickAtCenter(dialog, doc.getElementById("copy"));
+      expect(copied).toEqual([bibtex]);
+      expect(doc.getElementById("apply-update").disabled).toBe(true);
+      expect(pdf.parentItemID).toBe(false);
+      expect(capturedRequests.map(request => request.url)).toEqual([usenixUrl]);
+    } finally {
+      await pdf.eraseTx();
       file.remove(false);
     }
   });

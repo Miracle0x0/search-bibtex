@@ -92,7 +92,7 @@ DOI 来源直接从输入创建候选，在获取 BibTeX 时请求 DOI 服务。
 Zotero 插件将特权宿主调用与纯前端逻辑做了清晰拆分：
 
 - **`zotero-plugin/addon/bootstrap.js`**：注册文献库右键菜单与设置面板、管理弹窗生命周期，并提供特权宿主桥接——包括通过匿名特权 `XMLHttpRequest({ mozAnon: true })` 配合 `LOAD_ANONYMOUS` 与 `nsIChannelEventSink.asyncOnChannelRedirect` 实现宿主 HTTP 请求（在 Zotero 8.0–10.* 上均确保 `credentials: "omit"` 不会携带站点 Cookie，同时提供逐跳手动重定向检查以避免 Gecko `fetch` 返回 `opaqueredirect` 后绕过目标域名冷却及跨源凭证清理）、调用 Zotero 内置 BibTeX Translator（`libraryID: false, saveAttachments: false`）解析候选、通过未保存的 `Zotero.Item` 推演类型迁移与字段映射，以及在 `Zotero.DB.executeTransaction()` 中执行提交前冲突复核、事务写入、异常回滚和条件撤销。
-- **`zotero-plugin/src/search.ts`**：将父条目字段与首选 PDF 附件 URL 或首页中的 USENIX 论文页链接写入共享的 `PdfMetadataCandidate` 模型，并把插件偏好设置和 `AbortSignal` 传入共享检索引擎。
+- **`zotero-plugin/src/search.ts`**：将书目条目字段及 PDF 检索线索写入共享的 `PdfMetadataCandidate` 模型。从 PDF 发起检索时使用所选附件，从书目条目发起时按需读取首选附件。插件偏好设置和 `AbortSignal` 随检索一同传入共享引擎。
 - **`zotero-plugin/src/update.ts`**：不依赖 Zotero 运行时的纯 TypeScript 更新规划模块，负责候选规范化、出版类型判定、`Extra` 按行合并、字段与创作者差异计算、冲突检测及逆向撤销规划。
 - **`zotero-plugin/src/settings.ts`**：读写 Zotero 首选项（向后兼容旧版配置与新增的 `update` 更新设置），与 CLI 的 TOML 配置彼此独立。
 - **`zotero-plugin/addon/content/` 与 `addon/locale/`**：选择器与设置页面实现，以及 Fluent 多语言文本。

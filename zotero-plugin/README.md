@@ -18,7 +18,7 @@ Language: [中文](#中文) | [English](#english)
 
 ### 使用方式
 
-在文献库中右键点击单个普通书目条目或其 PDF 子附件，选择 **搜索 BibTeX…**。更新会写入书目条目。插件会自动读取该条目的标题、作者、年份、会议信息、USENIX 论文页 URL、DOI 和现代格式的 arXiv 编号，并按设置中的来源顺序检索。启用 USENIX 时，父条目的官方论文页或受支持的 PDF 直链优先。缺少论文链接时，插件会读取 Zotero 首选 PDF 附件的 URL，或从本地 PDF 首页提取论文页链接。遇到无封面的 PDF，若父条目标题为空或只是文件名，检索会使用首页印刷标题。选用 USENIX 结果更新时，URL 字段使用实际取得 BibTeX 的公开论文页。
+在文献库中右键点击单个书目条目、PDF 子附件或独立 PDF，选择 **搜索 BibTeX…**。插件可以从书目条目读取标题、作者、年份、会议信息、USENIX 论文页 URL、DOI 和现代格式的 arXiv 编号，并按设置检索。启用 USENIX 时，从书目条目发起检索会优先使用条目的官方论文页或受支持的 PDF 直链，缺少链接时检查 Zotero 的首选 PDF。从 PDF 发起检索会优先使用所选附件的 URL 或首页中的官方链接。遇到无封面的 PDF，标题为空或识别为文件名占位时，插件会尝试提取首页印刷标题。独立 PDF 可以检索和复制 BibTeX，子附件的更新写入其父条目。选用 USENIX 结果更新时，URL 字段使用实际取得 BibTeX 的公开论文页。
 
 检索窗口可拖动分隔条调整面板大小，并记住分栏位置。窄窗口中，面板改为上下排列。
 
@@ -93,7 +93,7 @@ Download the prebuilt `search-bibtex.xpi` from the versioned GitHub Releases, or
 
 ### Usage
 
-Right-click a regular item or its child PDF attachment and choose **Search BibTeX…**. Updates apply to the bibliographic item. The plugin reads the item's title, authors, year, conference, USENIX presentation URL, DOI, and modern arXiv ID, then queries your enabled sources in priority order. With USENIX enabled, the parent item’s official paper page or supported PDF URL takes priority. When the parent has no paper link, the plugin checks the preferred PDF attachment’s URL and reads its first page if needed. For papers without a cover, an empty or filename-only item title can be resolved from the printed heading. Applying a USENIX result uses the public paper page for the item URL.
+Right-click a bibliographic item, a child PDF attachment, or a standalone PDF and choose **Search BibTeX…**. The plugin can search using the item's title, authors, year, conference, USENIX paper URL, DOI, and modern arXiv ID. With USENIX enabled, searching from a bibliographic item uses its official paper page or supported PDF URL first, then checks Zotero's preferred PDF when the item has no paper link. Searching from a PDF prioritizes the selected attachment's URL or an official link on its first page. For papers without a cover, the plugin can extract the printed heading when the item title is empty or a filename placeholder. Standalone PDFs support searching and copying BibTeX. Updates for child PDFs apply to their parent items. Applying a USENIX result uses the public paper page for the item URL.
 
 Drag the dividers to resize the panes. The selector remembers their positions and stacks the panes in narrow windows.
 

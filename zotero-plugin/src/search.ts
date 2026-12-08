@@ -1,4 +1,4 @@
-import { usenixArchivePaper } from "../../src/usenix-url.js";
+import { usenixArchivePaper, usenixDownload } from "../../src/usenix-url.js";
 import { detectPdfTitle } from "../../src/pdf-heading.js";
 import { formatBibtexText, normalizeDoi } from "../../src/bibtex.js";
 import { createSearchSession, fetchJson, fetchText } from "../../src/http.js";
@@ -8,19 +8,21 @@ import type { PdfMetadataCandidate, SearchResult, SearchSourceError, SourceCrede
 
 import { defaultSettings, type SearchSettings } from "./settings.js";
 
+interface ZoteroAttachment {
+  id: number;
+  attachmentFilename?: string;
+  isPDFAttachment(): boolean;
+  getField(field: string): string;
+}
+
 interface ZoteroItem {
   key: string;
   getField(field: string, unformatted?: boolean, includeBaseMapped?: boolean): string;
   getCreatorsJSON(): Array<{ creatorType: string; name?: string; firstName?: string; lastName?: string }>;
-  getBestAttachment(): Promise<false | {
-    id: number;
-    attachmentFilename?: string;
-    isPDFAttachment(): boolean;
-    getField(field: string): string;
-  }>;
+  getBestAttachment(): Promise<false | ZoteroAttachment>;
 }
 
-export function itemMetadata(item: ZoteroItem): PdfMetadataCandidate {
+export function itemMetadata(item: ZoteroItem, filePath = `zotero:item:${item.key}`): PdfMetadataCandidate {
   const title = item.getField("title", false, true);
   const doi = normalizeDoi(item.getField("DOI")) || undefined;
   const year = item.getField("year");
@@ -33,7 +35,7 @@ export function itemMetadata(item: ZoteroItem): PdfMetadataCandidate {
     .map(creator => normalizeWhitespace(creator.name ?? [creator.firstName, creator.lastName].join(" ")))
     .filter(Boolean);
 
-  const metadata = buildTitleMetadataCandidate(title, `zotero:item:${item.key}`);
+  const metadata = buildTitleMetadataCandidate(title, filePath);
   return {
     ...metadata,
     authors,
@@ -123,42 +125,44 @@ export function candidateLinks({ doi, arxivId, url }: Pick<SearchResult, "doi" |
 
 function isFileTitle(title: string | undefined, filename: string | undefined, attachmentUrl: string): boolean {
   if (!title || /^(?:pdf|full text pdf)$/i.test(title) || /\.pdf$/i.test(title)) return true;
-  const stem = (name: string) => name.toLowerCase().replace(/\.pdf$/i, "");
+  const stem = (name: string) => normalizeWhitespace(name).toLowerCase().replace(/\.pdf$/, "");
   const names = [filename, attachmentUrl.split(/[?#]/, 1)[0].split("/").pop()];
-  return (!/\s/.test(title) && names.some(name => name && stem(name) === stem(title)))
+  // An attachment can be named after its paper. A plain multiword title is usable as-is.
+  const filenameLike = !/\s/.test(title) || / - \d{4} - \S/.test(title);
+  return (filenameLike && names.some(name => name && stem(name) === stem(title)))
     || /^(?:nsdi|osdi|usenixsecurity|fast|atc|soups|hotstorage|hotcloud)\d{2,4}(?:spring|fall)?[-_]\S+$/i.test(title);
 }
 
 async function readAttachmentHints(
-  item: ZoteroItem, metadata: PdfMetadataCandidate, readFirstPage: ReadPdfFirstPage, signal: AbortSignal
-): Promise<boolean> {
-  const pdf = await item.getBestAttachment();
-  signal.throwIfAborted();
-  if (!pdf || !pdf.isPDFAttachment()) return false;
+  pdf: ZoteroAttachment, metadata: PdfMetadataCandidate, readFirstPage: ReadPdfFirstPage, preferPdf: boolean
+): Promise<{ readPdf: boolean; url?: string }> {
   const parentUrl = metadata.url;
+  const priorityUrl = preferPdf ? undefined : parentUrl;
   const attachmentUrl = pdf.getField("url");
-  const presentation = usenixPresentationUrl(attachmentUrl);
-  if (presentation) {
-    metadata.url ??= presentation;
-    return false;
+  const directUrl = usenixPresentationUrl(attachmentUrl) ?? (preferPdf ? usenixDownload(attachmentUrl)?.url : undefined);
+  if (directUrl) {
+    metadata.url = priorityUrl ?? directUrl;
+    return { readPdf: false, url: directUrl };
   }
-  // Keep the file's own locator available even if the local copy cannot be read.
-  metadata.url ??= usenixPaperUrl(attachmentUrl);
+  const attachmentLocator = usenixPaperUrl(attachmentUrl);
+  metadata.url = priorityUrl ?? attachmentLocator ?? parentUrl;
   const page = await readFirstPage(pdf.id);
   const hints = usenixPdfFrontMatter(page);
-  metadata.url = parentUrl ?? hints.url ?? metadata.url;
+  const url = hints.url ?? attachmentLocator;
+  metadata.url = priorityUrl ?? url ?? parentUrl;
   metadata.venue ??= hints.venue;
   if (!hints.venue && isFileTitle(metadata.title, pdf.attachmentFilename, attachmentUrl)) {
     metadata.title = detectPdfTitle(page.split(/\r?\n/)).title ?? metadata.title;
   }
-  return true;
+  return { readPdf: true, url };
 }
 
 export async function searchItem(
-  item: ZoteroItem,
+  item: ZoteroItem | undefined,
   signal: AbortSignal,
-  { settings = defaultSettings, fetcher, readPdfFirstPage, override, onMetadata }: {
+  { settings = defaultSettings, fetcher, selectedPdf, readPdfFirstPage, override, onMetadata }: {
     settings?: SearchSettings; fetcher?: typeof fetch; readPdfFirstPage?: ReadPdfFirstPage;
+    selectedPdf?: ZoteroAttachment;
     override?: SearchOverride;
     onMetadata?: (metadata: PdfMetadataCandidate, readPdf: boolean) => void;
   } = {}
@@ -168,19 +172,28 @@ export async function searchItem(
   const activeFetcher = fetcher ?? bridge?.fetch ?? fetch;
   const readFirstPage = readPdfFirstPage ?? bridge?.readPdfFirstPage;
   signal.throwIfAborted();
-  const metadata = override
-    ? { ...buildTitleMetadataCandidate("", `zotero:item:${item.key}`),
-        [override.kind === "arxiv" ? "arxivId" : override.kind]: override.value }
-    : itemMetadata(item);
+  const filePath = selectedPdf ? `zotero:attachment:${selectedPdf.id}` : `zotero:item:${item?.key}`;
+  const initialTitle = !item && !override ? selectedPdf?.getField("title") || selectedPdf?.attachmentFilename || "" : "";
+  const metadata = item && !override
+    ? itemMetadata(item, filePath)
+    : buildTitleMetadataCandidate(initialTitle, filePath);
+  if (override) metadata[override.kind === "arxiv" ? "arxivId" : override.kind] = override.value;
   let readPdf = false;
+  let selectedUrl: string | undefined;
   onMetadata?.(metadata, readPdf);
   const attachmentErrors: SearchSourceError[] = [];
   // Archive PDFs may need a printed title to find their migrated record.
   // Modern paper and PDF locators on the parent can be verified directly.
   const archive = usenixArchivePaper(metadata.url);
-  if (!override && (!metadata.url || (archive && /\.pdf$/i.test(archive.path))) && settings.sourcePriority.includes("usenix") && readFirstPage) {
+  if (!override && (selectedPdf || !metadata.url || (archive && /\.pdf$/i.test(archive.path))) && settings.sourcePriority.includes("usenix") && readFirstPage) {
     try {
-      readPdf = await readAttachmentHints(item, metadata, readFirstPage, signal);
+      const pdf = selectedPdf ?? await item?.getBestAttachment();
+      signal.throwIfAborted();
+      if (pdf && pdf.isPDFAttachment()) {
+        const hints = await readAttachmentHints(pdf, metadata, readFirstPage, Boolean(selectedPdf));
+        readPdf = hints.readPdf;
+        if (selectedPdf) selectedUrl = hints.url;
+      }
     } catch (error) {
       signal.throwIfAborted();
       const message = `Could not read PDF attachment for USENIX lookup: ${error instanceof Error ? error.message : String(error)}`;
@@ -189,8 +202,11 @@ export async function searchItem(
     }
   }
   signal.throwIfAborted();
-  onMetadata?.(metadata, readPdf);
-  const { results, sourceErrors } = await searchBibtex(metadata, {
+  // Modern URLs identify the selected PDF directly. Migrated archive PDFs can also need the title.
+  const queryMetadata = selectedUrl && !usenixArchivePaper(selectedUrl)
+    ? buildTitleMetadataCandidate(selectedUrl, filePath) : metadata;
+  onMetadata?.(queryMetadata, readPdf);
+  const { results, sourceErrors } = await searchBibtex(queryMetadata, {
     preferences: { sourcePriority: settings.sourcePriority, limit: settings.limit },
     timeoutMs: settings.timeoutSeconds * 1000,
     parallel: settings.parallel,

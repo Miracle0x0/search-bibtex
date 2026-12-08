@@ -694,8 +694,8 @@ async function startup({ id, rootURI }) {
         context.setVisible(Boolean(searchTarget(context.items)));
       },
       onCommand(event, context) {
-        const item = searchTarget(context.items);
-        if (item) openSearch(event.target.ownerGlobal, item);
+        const selected = searchTarget(context.items);
+        if (selected) openSearch(event.target.ownerGlobal, selected);
       }
     }]
   });
@@ -704,15 +704,14 @@ async function startup({ id, rootURI }) {
 function searchTarget(items) {
   if (items.length !== 1) return undefined;
   const [item] = items;
-  if (item.isRegularItem()) return item;
-  if (item.isPDFAttachment() && item.parentItem?.isRegularItem()) return item.parentItem;
+  if (item.isRegularItem() || item.isPDFAttachment()) return item;
   return undefined;
 }
 
-function openSearch(owner, item) {
+function openSearch(owner, selected) {
   const current = dialogs.get(owner);
   if (current && !current.window.closed) {
-    if (current.itemID === item.id || current.transaction) {
+    if (current.itemID === selected.id || current.transaction) {
       current.window.focus();
       return;
     }
@@ -728,10 +727,13 @@ function openSearch(owner, item) {
   // openDialog takes inner dimensions, so leave room for native window chrome.
   const width = Math.min(Math.max(520, saved ? Number(saved[1]) : 1120), owner.screen.availWidth - 32);
   const height = Math.min(Math.max(400, saved ? Number(saved[2]) : 740), owner.screen.availHeight - 64);
-  const entry = { itemID: item.id };
+  const selectedPdf = selected.isPDFAttachment() ? selected : undefined;
+  const item = selectedPdf ? selectedPdf.parentItem || undefined : selected;
+  const entry = { itemID: selected.id };
   entry.window = owner.openDialog("chrome://search-bibtex/content/selector.xhtml", "",
     `chrome,centerscreen,resizable,width=${width},height=${height}`, {
       item,
+      selectedPdf,
       prefs: Zotero.Prefs,
       copy: text => Zotero.Utilities.Internal.copyTextToClipboard(text),
       hostBridge,
