@@ -1,6 +1,10 @@
 import usenixCoverPdf from "./fixtures/usenix-cover.pdf.txt";
 import { afterEach, beforeEach, describe, expect, it } from "zotero-plugin-scaffold/test";
 
+const { synthesizeMouseAtPoint } = ChromeUtils.importESModule(
+  "chrome://remote/content/shared/webdriver/Event.sys.mjs"
+).event;
+
 function center(element) {
   const rect = element.getBoundingClientRect();
   return [rect.left + rect.width / 2, rect.top + rect.height / 2];
@@ -8,9 +12,8 @@ function center(element) {
 
 function clickAtCenter(win, element) {
   const [x, y] = center(element);
-  win.windowUtils.sendMouseEvent("mousemove", x, y, 0, 0, 0);
-  win.windowUtils.sendMouseEvent("mousedown", x, y, 0, 1, 0);
-  win.windowUtils.sendMouseEvent("mouseup", x, y, 0, 1, 0);
+  synthesizeMouseAtPoint(x, y, { type: "mousemove" }, win);
+  synthesizeMouseAtPoint(x, y, {}, win);
 }
 
 function candidateOptions(doc) {
@@ -161,8 +164,10 @@ describe("Search BibTeX in Zotero", () => {
     await main.ZoteroPane.buildItemContextMenu();
     const menu = main.document.querySelector('[data-l10n-id="search-bibtex-menu"]');
     expect(menu).toBeTruthy();
+    expect(menu.hidden).toBe(false);
     menu.doCommand();
     await ready.promise;
+    expect(dialog.opener).toBe(main);
     return menu;
   }
   beforeEach(async () => {
@@ -402,22 +407,20 @@ describe("Search BibTeX in Zotero", () => {
     checkCopy(0);
     const firstImage = await renderedPreview();
     const point = center(options[1]);
-    dialog.windowUtils.sendMouseEvent("mousemove", ...point, 0, 0, 0);
-    dialog.windowUtils.sendMouseEvent("mousedown", ...point, 0, 1, 0);
+    synthesizeMouseAtPoint(...point, { type: "mousemove" }, dialog);
+    synthesizeMouseAtPoint(...point, { type: "mousedown" }, dialog);
     try {
       await new Promise(resolve => dialog.requestAnimationFrame(resolve));
       expect(selectedCandidateIndex(doc)).toBe(1);
       expect(preview.value).toBe(entryB);
-      const dragTo = (x, y) => dialog.windowUtils.sendMouseEvent(
-        "mousemove", x, y, 0, 0, 0, false, 0, dialog.MouseEvent.MOZ_SOURCE_MOUSE, true, false, 1
-      );
+      const dragTo = (x, y) => synthesizeMouseAtPoint(x, y, { type: "mousemove", buttons: 1 }, dialog);
       dragTo(...center(options[2]));
       await new Promise(resolve => dialog.requestAnimationFrame(resolve));
       expect(selectedCandidateIndex(doc)).toBe(2);
       expect(preview.value).toBe(entryA);
       dragTo(...point);
     } finally {
-      dialog.windowUtils.sendMouseEvent("mouseup", ...point, 0, 1, 0);
+      synthesizeMouseAtPoint(...point, { type: "mouseup" }, dialog);
     }
     checkCopy(1);
     expect(await renderedPreview()).not.toBe(firstImage);
@@ -1012,18 +1015,17 @@ describe("Search BibTeX in Zotero", () => {
     const splitterPref = "extensions.zotero.search-bibtex.bibtex-splitter.percent";
     const ratio = splitter.getAttribute("aria-valuenow");
     const [x, y] = center(splitter);
-    dialog.windowUtils.sendMouseEvent("mousedown", x, y, 0, 1, 0);
+    synthesizeMouseAtPoint(x, y, { type: "mousedown" }, dialog);
     try {
       expect(doc.activeElement).toBe(splitter);
       pane.style.blockSize = "0px";
       expect(pane.getBoundingClientRect().height).toBe(0);
-      dialog.windowUtils.sendMouseEvent("mousemove", x, y + 20, 0, 0, 0, false, 0,
-        dialog.MouseEvent.MOZ_SOURCE_MOUSE, true, false, 1);
+      synthesizeMouseAtPoint(x, y + 20, { type: "mousemove", buttons: 1 }, dialog);
       expect(splitter.getAttribute("aria-valuenow")).toBe(ratio);
       expect(pane.style.getPropertyValue("--candidate-size")).toBe(`${ratio}%`);
     } finally {
       pane.style.removeProperty("block-size");
-      dialog.windowUtils.sendMouseEvent("mouseup", x, y, 0, 1, 0);
+      synthesizeMouseAtPoint(x, y, { type: "mouseup" }, dialog);
     }
 
     const originalSet = Zotero.Prefs.set;

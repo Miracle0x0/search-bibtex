@@ -36,10 +36,10 @@ node dist/main.js --help
 - 非破坏性事务写入、提交前外部改动冲突复核、条件撤销以及保存前异常恢复。
 - 禁用插件时的资源清理。
 
-运行前将 `ZOTERO_PLUGIN_ZOTERO_BIN_PATH` 指向本机 Zotero 可执行文件的绝对路径。当前工作区在 Git 忽略的 `.local-tools/zotero/10.0.8-linux-x86_64/` 下保留了 Linux x86_64 版 Zotero 10.0.8（全新检出可将 Zotero 解压到此处，或指向本机已安装路径）。在仓库根目录执行：
+将 `ZOTERO_PLUGIN_ZOTERO_BIN_PATH` 指向本机 Zotero 可执行文件的绝对路径。以下命令在仓库根目录执行，示例使用解压到 `.local-tools/zotero/11.0-linux-x86_64/` 的 Linux x86_64 版 Zotero 11.0。
 
 ```bash
-ZOTERO_PLUGIN_ZOTERO_BIN_PATH="$PWD/.local-tools/zotero/10.0.8-linux-x86_64/zotero" pnpm --dir zotero-plugin test
+ZOTERO_PLUGIN_ZOTERO_BIN_PATH="$PWD/.local-tools/zotero/11.0-linux-x86_64/zotero" pnpm --dir zotero-plugin test
 pnpm --dir zotero-plugin run build
 ```
 

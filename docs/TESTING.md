@@ -36,10 +36,10 @@ The host suite (`zotero-plugin/host-test/selector.test.js`) launches a real head
 - Non-destructive transactional item updates, pre-commit external-edit conflict checks, conditional undo, and pre-save failure recovery.
 - Clean teardown when the plugin is disabled.
 
-Point `ZOTERO_PLUGIN_ZOTERO_BIN_PATH` to the absolute path of your Zotero executable. In this workspace, a Linux x86_64 Zotero 10.0.8 binary lives under the Git-ignored `.local-tools/zotero/10.0.8-linux-x86_64/` directory (on a fresh checkout, unpack Zotero there or point the variable to your own installation). Run from the repository root:
+Set `ZOTERO_PLUGIN_ZOTERO_BIN_PATH` to the absolute path of your Zotero executable. The following commands run from the repository root with Zotero 11.0 for Linux x86_64 unpacked under `.local-tools/zotero/11.0-linux-x86_64/`.
 
 ```bash
-ZOTERO_PLUGIN_ZOTERO_BIN_PATH="$PWD/.local-tools/zotero/10.0.8-linux-x86_64/zotero" pnpm --dir zotero-plugin test
+ZOTERO_PLUGIN_ZOTERO_BIN_PATH="$PWD/.local-tools/zotero/11.0-linux-x86_64/zotero" pnpm --dir zotero-plugin test
 pnpm --dir zotero-plugin run build
 ```
 

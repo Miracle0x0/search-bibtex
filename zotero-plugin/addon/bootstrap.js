@@ -695,7 +695,7 @@ async function startup({ id, rootURI }) {
       },
       onCommand(event, context) {
         const selected = searchTarget(context.items);
-        if (selected) openSearch(event.target.ownerGlobal, selected);
+        if (selected) openSearch(event.target.ownerDocument.defaultView, selected);
       }
     }]
   });

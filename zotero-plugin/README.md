@@ -4,7 +4,7 @@ Language: [中文](#中文) | [English](#english)
 
 ## 中文
 
-适用于 Zotero 8–10 的书目检索与更新插件。你可以直接在 Zotero 文献库中为已有条目搜索更完整、准确的 BibTeX，对比字段差异后一键更新条目，或直接复制 BibTeX。
+适用于 Zotero 8–11 的书目检索与更新插件。你可以直接在 Zotero 文献库中为已有条目搜索更完整、准确的 BibTeX，对比字段差异后一键更新条目，或直接复制 BibTeX。
 
 插件已将检索引擎和更新逻辑打包进 `.xpi` 中，安装后即可使用，不需要额外安装 Node.js 或命令行工具。
 
@@ -71,7 +71,7 @@ pnpm --dir zotero-plugin run build
 ## 测试
 
 - **单元测试**：在仓库根目录运行 `pnpm test`，覆盖插件适配层与更新规划器的纯逻辑测试。
-- **宿主测试**：通过环境变量 `ZOTERO_PLUGIN_ZOTERO_BIN_PATH` 指定本地 Zotero 8–10 可执行文件（工作区 `.local-tools/zotero/` 下提供 10.0.8），启动真实的无头 Zotero 实例验证弹窗、偏好设置、内置 BibTeX Translator 解析、事务更新、冲突检测、条件撤销、故障恢复以及卸载清理。
+- **宿主测试**：通过环境变量 `ZOTERO_PLUGIN_ZOTERO_BIN_PATH` 指定本地 Zotero 8–11 可执行文件，启动真实的无头 Zotero 实例验证弹窗、偏好设置、内置 BibTeX Translator 解析、事务更新、冲突检测、条件撤销、故障恢复以及卸载清理。
 
 详细运行命令与临时测试资料库的清理方法，请参见 [中文测试说明](../docs/TESTING.zh-CN.md#zotero-宿主测试) 和 [English Testing Guide](../docs/TESTING.md#zotero-host-tests)。
 
@@ -79,7 +79,7 @@ pnpm --dir zotero-plugin run build
 
 ## English
 
-A bibliography search and item-update plugin for Zotero 8–10. Search public academic sources directly from items in your Zotero library, review field-by-field diffs before updating, or copy clean BibTeX in one click.
+A bibliography search and item-update plugin for Zotero 8–11. Search public academic sources directly from items in your Zotero library, review field-by-field diffs before updating, or copy clean BibTeX in one click.
 
 The `.xpi` package bundles the search engine and update planner, so no Node.js or CLI installation is required.
 
@@ -146,6 +146,6 @@ The installable package is written to `zotero-plugin/.scaffold/build/search-bibt
 ### Testing
 
 - **Unit tests**: run `pnpm test` from the repository root to test the plugin adapter and pure update planner.
-- **Host tests**: point `ZOTERO_PLUGIN_ZOTERO_BIN_PATH` to a Zotero 8–10 executable (10.0.8 is kept under `.local-tools/zotero/` in this workspace) to run the end-to-end suite in a real headless Zotero instance covering the UI, preferences, built-in BibTeX Translator parsing, transactional updates, conflict checks, conditional undo, failure recovery, and plugin shutdown.
+- **Host tests**: point `ZOTERO_PLUGIN_ZOTERO_BIN_PATH` to a Zotero 8–11 executable to run the end-to-end suite in a real headless Zotero instance covering the UI, preferences, built-in BibTeX Translator parsing, transactional updates, conflict checks, conditional undo, failure recovery, and plugin shutdown.
 
 See the [Testing guide](../docs/TESTING.md#zotero-host-tests) and [中文测试说明](../docs/TESTING.zh-CN.md#zotero-宿主测试) for exact commands and profile cleanup steps.
