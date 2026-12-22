@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Fixed the plugin being disabled after upgrading to Zotero 11. The Search BibTeX command now opens the dialog from the library window where you right-clicked the item.
+
 ## 0.1.4
 
 - Zotero retrieves official USENIX BibTeX using the selected PDF attachment. Standalone PDFs support searching and copying BibTeX.
